@@ -1,0 +1,108 @@
+//! Native macOS menu bar. Every custom item emits its id on the "menu" event; the frontend decides what to do
+//! (see src/lib/menu.ts). Accelerators here are mostly for display: the webview handles the same keys first.
+
+use tauri::menu::{Menu, MenuItem, MenuItemBuilder, Submenu, SubmenuBuilder};
+use tauri::{AppHandle, Runtime};
+
+fn item<R: Runtime>(app: &AppHandle<R>, id: &str, label: &str, accel: Option<&str>) -> tauri::Result<MenuItem<R>> {
+    let b = MenuItemBuilder::with_id(id, label);
+    match accel {
+        Some(a) => b.accelerator(a).build(app),
+        None => b.build(app),
+    }
+}
+
+pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
+    let app_menu = SubmenuBuilder::new(app, "Cub")
+        .about(None)
+        .separator()
+        .item(&item(app, "settings", "Settings…", Some("CmdOrCtrl+Comma"))?)
+        .separator()
+        .services()
+        .separator()
+        .hide()
+        .hide_others()
+        .show_all()
+        .separator()
+        .item(&item(app, "quit", "Quit Cub", Some("CmdOrCtrl+Q"))?)
+        .build()?;
+
+    let file = SubmenuBuilder::new(app, "File")
+        .item(&item(app, "new", "New Note", Some("CmdOrCtrl+N"))?)
+        .item(&item(app, "new_split", "New Note in Split", Some("CmdOrCtrl+Shift+N"))?)
+        .item(&item(app, "daily", "Today's Note", Some("CmdOrCtrl+Shift+D"))?)
+        .item(&item(app, "quick_open", "Open Quickly…", Some("CmdOrCtrl+J"))?)
+        .separator()
+        .item(&item(app, "import", "Import Markdown Files…", None)?)
+        .item(&item(app, "export_md", "Export as Markdown…", None)?)
+        .item(&item(app, "export_html", "Export as HTML…", None)?)
+        .item(&item(app, "print", "Print / Save as PDF…", Some("CmdOrCtrl+P"))?)
+        .separator()
+        .item(&item(app, "close", "Close Pane", Some("CmdOrCtrl+W"))?)
+        .build()?;
+
+    let edit = SubmenuBuilder::new(app, "Edit")
+        .undo()
+        .redo()
+        .separator()
+        .cut()
+        .copy()
+        .paste()
+        .select_all()
+        .separator()
+        .item(&item(app, "find", "Search Notes", Some("CmdOrCtrl+F"))?)
+        .build()?;
+
+    let mut heading = SubmenuBuilder::new(app, "Heading");
+    for n in 1..=6 {
+        heading = heading.item(&item(app, &format!("fmt:h{n}"), &format!("Heading {n}"), Some(&format!("CmdOrCtrl+{n}")))?);
+    }
+    let format = SubmenuBuilder::new(app, "Format")
+        .item(&item(app, "fmt:bold", "Bold", Some("CmdOrCtrl+B"))?)
+        .item(&item(app, "fmt:italic", "Italic", Some("CmdOrCtrl+I"))?)
+        .item(&item(app, "fmt:strike", "Strikethrough", Some("CmdOrCtrl+Shift+X"))?)
+        .item(&item(app, "fmt:code", "Inline Code", Some("CmdOrCtrl+E"))?)
+        .item(&item(app, "fmt:link", "Link", Some("CmdOrCtrl+K"))?)
+        .separator()
+        .item(&heading.build()?)
+        .item(&item(app, "fmt:todo", "Todo", Some("CmdOrCtrl+T"))?)
+        .separator()
+        .item(&item(app, "fmt:insertTable", "Insert Table", None)?)
+        .item(&item(app, "fmt:alignTable", "Align Table", Some("CmdOrCtrl+Alt+T"))?)
+        .build()?;
+
+    let view = SubmenuBuilder::new(app, "View")
+        .item(&item(app, "sidebar", "Toggle Sidebar", Some("CmdOrCtrl+Alt+S"))?)
+        .item(&item(app, "list", "Toggle Note List", Some("CmdOrCtrl+Alt+L"))?)
+        .item(&item(app, "inspector", "Toggle Info Panel", Some("CmdOrCtrl+Shift+I"))?)
+        .separator()
+        .item(&item(app, "focus", "Focus Mode", Some("CmdOrCtrl+Shift+F"))?)
+        .separator()
+        .item(&item(app, "split", "Split Pane", Some("CmdOrCtrl+Backslash"))?)
+        .item(&item(app, "split_dir", "Switch Split Direction", Some("CmdOrCtrl+Shift+Backslash"))?)
+        .item(&item(app, "pane_prev", "Previous Pane", Some("CmdOrCtrl+Alt+Left"))?)
+        .item(&item(app, "pane_next", "Next Pane", Some("CmdOrCtrl+Alt+Right"))?)
+        .separator()
+        .fullscreen()
+        .build()?;
+
+    let note = SubmenuBuilder::new(app, "Note")
+        .item(&item(app, "note_pin", "Pin / Unpin", Some("CmdOrCtrl+Shift+P"))?)
+        .item(&item(app, "note_archive", "Archive / Unarchive", None)?)
+        .item(&item(app, "note_lock", "Lock with Password…", None)?)
+        .item(&item(app, "note_duplicate", "Duplicate", None)?)
+        .separator()
+        .item(&item(app, "note_trash", "Move to Trash / Restore", Some("CmdOrCtrl+Shift+Backspace"))?)
+        .build()?;
+
+    let window: Submenu<R> = SubmenuBuilder::new(app, "Window").minimize().maximize().build()?;
+    let help = SubmenuBuilder::new(app, "Help").item(&item(app, "shortcuts", "Keyboard Shortcuts", None)?).build()?;
+
+    let menu = Menu::with_items(app, &[&app_menu, &file, &edit, &format, &view, &note, &window, &help])?;
+    #[cfg(target_os = "macos")]
+    {
+        let _ = window.set_as_windows_menu_for_nsapp();
+        let _ = help.set_as_help_menu_for_nsapp();
+    }
+    Ok(menu)
+}
