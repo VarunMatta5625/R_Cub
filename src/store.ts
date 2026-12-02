@@ -15,6 +15,8 @@ export type Modal =
   | { type: "settings" }
   | { type: "quickopen"; split: boolean }
   | { type: "setLock"; noteId: string }
+  | { type: "templates"; noteId: string }
+  | { type: "crop"; name: string; onDone: (newName: string, scale: number) => void }
   | { type: "prompt"; title: string; label: string; initial: string; confirm: string; onSubmit: (value: string) => void }
   | null;
 

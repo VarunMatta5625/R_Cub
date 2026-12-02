@@ -392,6 +392,20 @@ impl Store {
         Ok(())
     }
 
+    /// Text already recognised in an attachment; `None` if it has not been read yet.
+    pub fn attachment_text(&self, name: &str) -> Result<Option<String>> {
+        Ok(self.conn().query_row("SELECT text FROM attachment_text WHERE name=?1", [name], |r| r.get(0)).optional()?)
+    }
+
+    /// Small app-level values that must travel with the database (backups, sync of the file).
+    pub fn kv_get(&self, key: &str) -> Result<Option<String>> {
+        Ok(self.conn().query_row("SELECT value FROM kv WHERE key=?1", [key], |r| r.get(0)).optional()?)
+    }
+    pub fn kv_set(&self, key: &str, value: &str) -> Result<()> {
+        self.conn().execute("INSERT OR REPLACE INTO kv(key, value) VALUES(?1, ?2)", params![key, value])?;
+        Ok(())
+    }
+
     /// Image files in `dir` that have not been read yet.
     pub fn pending_ocr(&self, dir: &Path) -> Result<Vec<String>> {
         let Ok(entries) = std::fs::read_dir(dir) else { return Ok(Vec::new()) };
@@ -786,6 +800,20 @@ mod tests {
         f.limit = Some(0);
         assert_eq!(s.list(&f).unwrap().len(), 1, "limit is clamped to at least 1");
         assert_eq!(s.list(&filter("notes", None, None)).unwrap().len(), 5);
+    }
+
+    #[test]
+    fn small_values_and_attachment_text_round_trip() {
+        let s = Store::open_memory().unwrap();
+        assert_eq!(s.kv_get("templates").unwrap(), None);
+        s.kv_set("templates", "[1]").unwrap();
+        s.kv_set("templates", "[1,2]").unwrap();
+        assert_eq!(s.kv_get("templates").unwrap().as_deref(), Some("[1,2]"));
+        assert_eq!(s.attachment_text("a.png").unwrap(), None, "not read yet");
+        s.set_attachment_text("a.png", "").unwrap();
+        assert_eq!(s.attachment_text("a.png").unwrap().as_deref(), Some(""), "read, no words");
+        s.set_attachment_text("a.png", "hello").unwrap();
+        assert_eq!(s.attachment_text("a.png").unwrap().as_deref(), Some("hello"));
     }
 
     #[test]

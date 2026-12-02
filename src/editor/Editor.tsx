@@ -9,9 +9,11 @@ import { api } from "../lib/api";
 import { analyze, isBlank } from "../lib/parse";
 import { useSettings } from "../lib/settings";
 import { useApp } from "../store";
-import { exitEmptyQuote, formatCommands, formattingKeymap } from "./commands";
+import { dropImage, overImage } from "./imageActions";
+import { blockAtCursor, exitEmptyQuote, formatCommands, formattingKeymap, insertTemplateBlock } from "./commands";
 import { completions } from "./complete";
 import { focusDim, typewriter } from "./focus";
+import { latexWidgets } from "./latexWidgets";
 import { hideSyntax, interactions, livePreview } from "./livePreview";
 import { posHighlight } from "./pos";
 import { registerEditor, useLiveText } from "./registry";
@@ -128,6 +130,7 @@ export function Editor({ noteId, active }: { noteId: string; active: boolean }) 
           EditorView.lineWrapping,
           markdown({ base: markdownLanguage, codeLanguages: languages }),
           livePreview,
+          latexWidgets,
           hideC.of(hideSyntax.of(s.hideSyntax)),
           spellC.of(spellAttrs(s.spellcheck)),
           focusC.of([]),
@@ -184,6 +187,10 @@ export function Editor({ noteId, active }: { noteId: string; active: boolean }) 
       }),
     });
     viewRef.current = view;
+    // Dragged images are handled before the editor sees the event: CodeMirror ignores events that start inside a widget,
+    // which is exactly where a drop onto another picture lands.
+    view.dom.addEventListener("dragover", (e) => overImage(e) && e.stopPropagation(), true);
+    view.dom.addEventListener("drop", (e) => dropImage(e, view) && e.stopPropagation(), true);
     if (liveWanted()) useLiveText.getState().set(noteId, initial.body);
 
     const unregister = registerEditor(noteId, {
@@ -193,6 +200,11 @@ export function Editor({ noteId, active }: { noteId: string; active: boolean }) 
         view.focus();
         return formatCommands[id](view);
       },
+      insertBlock: (info, body) => {
+        view.focus();
+        return insertTemplateBlock(view, info, body);
+      },
+      blockAtCursor: () => blockAtCursor(view),
       jump: (line) => {
         const l = view.state.doc.line(Math.min(Math.max(1, line), view.state.doc.lines));
         view.dispatch({ selection: { anchor: l.from }, effects: EditorView.scrollIntoView(l.from, { y: "start", yMargin: 60 }) });

@@ -20,6 +20,8 @@ export interface Token {
   value: string;
 }
 
+import { maskLatex, splitAlt, stripFormats } from "./ext";
+
 const FENCE = /^\s{0,3}(```|~~~)/;
 const TRAILING_PUNCT = /[.,;:!?)\]}'"”’]+$/;
 
@@ -52,6 +54,7 @@ function tagAt(line: string, i: number): { end: number; tag: string } | null {
 }
 
 export function scan(text: string): Token[] {
+  text = maskLatex(text);
   const out: Token[] = [];
   let offset = 0;
   let fence = false;
@@ -83,7 +86,7 @@ export function scan(text: string): Token[] {
 }
 
 function stripInline(s: string): string {
-  return s
+  return stripFormats(s)
     .replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, a, b) => b ?? a)
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
@@ -95,14 +98,17 @@ function stripInline(s: string): string {
 
 /** Visible text of a note: drops image/link targets and wiki-link brackets, keeps everything else. */
 export function plainText(body: string): string {
-  return body
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+  return stripFormats(maskLatex(body, true))
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, (_, alt: string) => splitAlt(alt).text)
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, a, b) => b ?? a);
 }
 
-export function analyze(body: string): Meta {
-  const tokens = scan(body);
+export function analyze(original: string): Meta {
+  // LaTeX is blanked (same length) so its backslashes, #, [[ and - never read as tags, links or lists.
+  // Tags and links ignore all LaTeX, but titles, snippets and search keep inline math as typed.
+  const body = maskLatex(original, true);
+  const tokens = scan(original);
   const tags = [...new Set(tokens.filter((t) => t.kind === "tag").map((t) => t.value))];
   const links = [...new Set(tokens.filter((t) => t.kind === "link").map((t) => t.value))];
 
@@ -124,7 +130,7 @@ export function analyze(body: string): Meta {
     if (/!\[[^\]]*\]\(/.test(l)) hasImages = true;
   }
 
-  const title = titleIdx >= 0 ? stripInline(lines[titleIdx].replace(FENCE, "")) : "";
+  const title = titleIdx >= 0 ? stripInline(original.split("\n")[titleIdx].replace(FENCE, "")) : "";
 
   // Snippet: text after the title line with tags removed.
   let offset = 0;

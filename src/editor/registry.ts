@@ -9,6 +9,10 @@ interface Handle {
   jump: (line: number) => void;
   /** Focus the editor and run a formatting command; false if it did not apply. */
   exec: (id: FormatId) => boolean;
+  /** Inserts a LaTeX block at the cursor. */
+  insertBlock: (info: string, body: string) => boolean;
+  /** The LaTeX block under the cursor, if any. */
+  blockAtCursor: () => { info: string; body: string } | null;
 }
 
 const editors = new Map<string, Handle>();
@@ -28,6 +32,8 @@ export const publishLive = (noteId: string) => {
 export const flushNote = (noteId: string) => editors.get(noteId)?.flush() ?? Promise.resolve();
 export const flushAll = () => Promise.all([...editors.values()].map((h) => h.flush()));
 export const execFormat = (noteId: string, id: FormatId) => editors.get(noteId)?.exec(id) ?? false;
+export const insertBlock = (noteId: string, info: string, body: string) => editors.get(noteId)?.insertBlock(info, body) ?? false;
+export const blockAtCursor = (noteId: string) => editors.get(noteId)?.blockAtCursor() ?? null;
 export const jumpTo = (noteId: string, line: number) => editors.get(noteId)?.jump(line);
 
 /** Debounced live text per open note, for stats/outline in the inspector. */

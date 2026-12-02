@@ -206,9 +206,32 @@ export function SettingsModal() {
             ["Sidebar / note list", "⌥⌘S / ⌥⌘L"],
             ["Bold / italic / strike / code", "⌘B ⌘I ⇧⌘X ⌘E"],
             ["Headings / todo / link", "⌘1–6 · ⌘T · ⌘K"],
+            ["Highlight / underline", "⇧⌘H · ⌘U"],
+            ["Inline math / LaTeX block", "⇧⌘M · ⌥⌘M"],
             ["Align table", "⌥⌘T"],
             ["Follow link or tag", "⌘-click  (⌥⌘-click in split)"],
             ["Quick note from anywhere", "⇧⌘Space"],
+          ].map(([a, b]) => (
+            <div key={a}>
+              <span>{a}</span>
+              <kbd>{b}</kbd>
+            </div>
+          ))}
+        </div>
+        <h4>LaTeX and marks</h4>
+        <div className="shortcuts">
+          {[
+            ["Math", "$x^2$   $$x^2$$"],
+            ["LaTeX block", "|||  …  |||"],
+            ["Diagram or plot", "|||tikz  …  |||"],
+            ["Insert template", "⇧⌘T"],
+            ["Image: resize, move", "drag corner, drag picture"],
+            ["Image: crop, copy text", "right-click"],
+            ["Highlight", "<:text:><y>"],
+            ["Text colour", "<;text;><r>"],
+            ["Underline, super, sub", "<+u+>  <^2^>  <,2,>"],
+            ["Spoiler, keycap, small caps", "<?s?>  <=K=>  <!c!>"],
+            ["Colours (shade 1–3)", "y o r p u b c g n k  ·  <y1> <y3>"],
           ].map(([a, b]) => (
             <div key={a}>
               <span>{a}</span>

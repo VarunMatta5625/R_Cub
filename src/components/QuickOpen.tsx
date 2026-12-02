@@ -41,13 +41,16 @@ export function QuickOpen({ split }: { split: boolean }) {
       <div className="dialog quick" onMouseDown={(e) => e.stopPropagation()}>
         <input
           autoFocus
+          spellCheck={false}
+          autoComplete="off"
+          autoCorrect="off"
           placeholder={split ? "Open note in a new split…" : "Jump to note…"}
           value={q}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "ArrowDown") (e.preventDefault(), setSel((s) => Math.min(items.length - 1, s + 1)));
             else if (e.key === "ArrowUp") (e.preventDefault(), setSel((s) => Math.max(0, s - 1)));
-            else if (e.key === "Enter") open(items[sel], split || e.metaKey);
+            else if (e.key === "Enter") (e.preventDefault(), open(items[sel], split || e.metaKey)); // else the Enter lands in the editor that gets focus
             else if (e.key === "Escape") close();
           }}
         />

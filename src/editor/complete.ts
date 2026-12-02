@@ -1,6 +1,7 @@
 import { autocompletion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
 import type { Extension } from "@codemirror/state";
 import { api } from "../lib/api";
+import { latexCompletions } from "./latexComplete";
 
 async function wikiLinks(ctx: CompletionContext): Promise<CompletionResult | null> {
   const m = ctx.matchBefore(/\[\[[^\]\n]*/);
@@ -33,4 +34,4 @@ export function tagCompletions(getTags: () => string[]) {
 }
 
 export const completions = (getTags: () => string[]): Extension =>
-  autocompletion({ override: [wikiLinks, tagCompletions(getTags)], icons: false, defaultKeymap: true });
+  autocompletion({ override: [wikiLinks, tagCompletions(getTags), latexCompletions], icons: false, defaultKeymap: true });

@@ -65,6 +65,11 @@ export const api = {
   versionBody: (versionId: number) => invoke<string>("version_body", { versionId }),
   bodiesForTag: (tag: string) => invoke<[string, string][]>("bodies_for_tag", { tag }),
   saveAttachment: (dataB64: string, ext: string) => invoke<string>("save_attachment", { dataB64, ext }),
+  /** Text recognised in an attached image (reads the image now if the background reader has not yet). */
+  imageText: (name: string) => invoke<string>("image_text", { name }),
+  copyText: (text: string) => invoke<void>("copy_text", { text }),
+  templatesGet: () => invoke<string>("templates_get"),
+  templatesSet: (json: string) => invoke<void>("templates_set", { json }),
   readTextFile: (path: string) => invoke<string>("read_text_file", { path }),
   writeTextFile: (path: string, text: string) => invoke<void>("write_text_file", { path, text }),
   backup: (path: string) => invoke<void>("backup_db", { path }),

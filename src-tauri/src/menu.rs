@@ -12,6 +12,29 @@ fn item<R: Runtime>(app: &AppHandle<R>, id: &str, label: &str, accel: Option<&st
     }
 }
 
+const COLORS: [(&str, &str); 10] = [
+    ("y", "Yellow"),
+    ("o", "Orange"),
+    ("r", "Red"),
+    ("p", "Pink"),
+    ("u", "Purple"),
+    ("b", "Blue"),
+    ("c", "Cyan"),
+    ("g", "Green"),
+    ("n", "Brown"),
+    ("k", "Gray"),
+];
+
+fn color_menu<R: Runtime>(app: &AppHandle<R>, title: &str, prefix: &str) -> tauri::Result<Submenu<R>> {
+    let mut m = SubmenuBuilder::new(app, title);
+    for (i, (id, name)) in COLORS.iter().enumerate() {
+        // Only the first entry (yellow highlight) carries the shortcut shown in the menu.
+        let accel = if prefix == "hl" && i == 0 { Some("CmdOrCtrl+Shift+H") } else { None };
+        m = m.item(&item(app, &format!("fmt:{prefix}-{id}"), name, accel)?);
+    }
+    m.build()
+}
+
 pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let app_menu = SubmenuBuilder::new(app, "Cub")
         .about(None)
@@ -57,18 +80,43 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     for n in 1..=6 {
         heading = heading.item(&item(app, &format!("fmt:h{n}"), &format!("Heading {n}"), Some(&format!("CmdOrCtrl+{n}")))?);
     }
+    let math = SubmenuBuilder::new(app, "Math and Diagrams")
+        .item(&item(app, "fmt:mathInline", "Inline Math", Some("CmdOrCtrl+Shift+M"))?)
+        .item(&item(app, "fmt:mathBlock", "LaTeX Block", Some("CmdOrCtrl+Alt+M"))?)
+        .separator()
+        .item(&item(app, "tpl_insert", "Insert Template…", Some("CmdOrCtrl+Shift+T"))?)
+        .item(&item(app, "tpl_save", "Save Block as Template…", None)?)
+        .separator()
+        .item(&item(app, "fmt:tikz", "TikZ Drawing", None)?)
+        .item(&item(app, "fmt:plot", "Plot (pgfplots)", None)?)
+        .item(&item(app, "fmt:commutative", "Commutative Diagram", None)?)
+        .item(&item(app, "fmt:circuit", "Circuit", None)?)
+        .item(&item(app, "fmt:chemistry", "Chemical Structure", None)?)
+        .build()?;
     let format = SubmenuBuilder::new(app, "Format")
         .item(&item(app, "fmt:bold", "Bold", Some("CmdOrCtrl+B"))?)
         .item(&item(app, "fmt:italic", "Italic", Some("CmdOrCtrl+I"))?)
         .item(&item(app, "fmt:strike", "Strikethrough", Some("CmdOrCtrl+Shift+X"))?)
         .item(&item(app, "fmt:code", "Inline Code", Some("CmdOrCtrl+E"))?)
         .item(&item(app, "fmt:link", "Link", Some("CmdOrCtrl+K"))?)
+        .item(&item(app, "fmt:underline", "Underline", Some("CmdOrCtrl+U"))?)
+        .item(&color_menu(app, "Highlight", "hl")?)
+        .item(&color_menu(app, "Text Color", "fg")?)
+        .item(&item(app, "fmt:lighter", "Lighter Shade", None)?)
+        .item(&item(app, "fmt:darker", "Darker Shade", None)?)
+        .item(&item(app, "fmt:superscript", "Superscript", None)?)
+        .item(&item(app, "fmt:subscript", "Subscript", None)?)
+        .item(&item(app, "fmt:spoiler", "Spoiler", None)?)
+        .item(&item(app, "fmt:keycap", "Keycap", None)?)
+        .item(&item(app, "fmt:smallcaps", "Small Caps", None)?)
         .separator()
         .item(&heading.build()?)
         .item(&item(app, "fmt:todo", "Todo", Some("CmdOrCtrl+T"))?)
         .separator()
         .item(&item(app, "fmt:insertTable", "Insert Table", None)?)
         .item(&item(app, "fmt:alignTable", "Align Table", Some("CmdOrCtrl+Alt+T"))?)
+        .separator()
+        .item(&math)
         .build()?;
 
     let view = SubmenuBuilder::new(app, "View")

@@ -1,6 +1,8 @@
 import type { ChangeSpec, EditorState } from "@codemirror/state";
 import { EditorSelection } from "@codemirror/state";
 import type { EditorView, KeyBinding } from "@codemirror/view";
+import { COLOR_LETTERS, scanFormats, type FormatMark } from "../lib/ext";
+import { latexSpans, spanAt } from "./latexWidgets";
 
 type Cmd = (view: EditorView) => boolean;
 
@@ -163,8 +165,139 @@ export const exitEmptyQuote: Cmd = (view) => {
   return true;
 };
 
+// ---- colour and text marks (<:text:><y> and friends) --------------------------------------
+
+const colorTag = (letter: string, shade: string) => (shade === "2" ? `<${letter}>` : `<${letter}${shade}>`);
+
+/** Wraps the selection in a format mark; applying it again unwraps, or recolours when a colour is given. */
+function fmtWrap(mark: FormatMark, letter?: string): Cmd {
+  return (view) => {
+    const { state } = view;
+    const spans = scanFormats(state.doc.toString()).filter((s) => s.mark === mark);
+    view.dispatch(
+      state.changeByRange((range) => {
+        const hit = spans.find((s) => range.from >= s.open[1] && range.to <= s.close[0]);
+        if (hit) {
+          if (letter && hit.color && hit.color[0] !== letter) {
+            // Same mark, different colour: swap the tag and keep the shade.
+            const tag = colorTag(letter, hit.color[1]);
+            return { changes: { from: hit.close[0] + 2, to: hit.close[1], insert: tag }, range };
+          }
+          return {
+            changes: [
+              { from: hit.open[0], to: hit.open[1] },
+              { from: hit.close[0], to: hit.close[1] },
+            ],
+            range: EditorSelection.range(range.from - 2, range.to - 2),
+          };
+        }
+        const tag = letter ? colorTag(letter, "2") : "";
+        const open = "<" + mark;
+        const close = mark + ">" + tag;
+        if (range.empty) {
+          return { changes: { from: range.from, insert: open + close }, range: EditorSelection.cursor(range.from + 2) };
+        }
+        return {
+          changes: [
+            { from: range.from, insert: open },
+            { from: range.to, insert: close },
+          ],
+          range: EditorSelection.range(range.from + 2, range.to + 2),
+        };
+      }),
+      { userEvent: "input.format", scrollIntoView: true },
+    );
+    return true;
+  };
+}
+
+/** Lighter (-1) or darker (+1) shade of the colour mark under the cursor. */
+function fmtShade(delta: number): Cmd {
+  return (view) => {
+    const { state } = view;
+    const pos = state.selection.main;
+    const hit = scanFormats(state.doc.toString()).find((s) => s.color && pos.from >= s.open[1] && pos.to <= s.close[0]);
+    if (!hit) return false;
+    const shade = Math.min(3, Math.max(1, Number(hit.color[1]) + delta));
+    view.dispatch({
+      changes: { from: hit.close[0] + 2, to: hit.close[1], insert: colorTag(hit.color[0], String(shade)) },
+      userEvent: "input.format",
+    });
+    return true;
+  };
+}
+
+// ---- LaTeX ---------------------------------------------------------------------------------
+
+/** Wraps the selection in a ||| block, or inserts a template block with its body selected. */
+function latexBlock(info: string, body: string, wrapSelection = true): Cmd {
+  return (view) => {
+    const { state } = view;
+    const sel = state.selection.main;
+    const selected = state.sliceDoc(sel.from, sel.to);
+    const head = "|||" + info + "\n";
+    if (wrapSelection && selected.trim()) {
+      const insert = head + selected.replace(/\s+$/, "") + "\n|||";
+      view.dispatch({ changes: { from: sel.from, to: sel.to, insert }, selection: { anchor: sel.from + insert.length }, userEvent: "input.format", scrollIntoView: true });
+      return true;
+    }
+    const line = state.doc.lineAt(sel.from);
+    const blank = !line.text.trim();
+    const from = blank ? line.from : line.to;
+    const lead = blank ? "" : "\n\n";
+    const start = from + lead.length + head.length;
+    view.dispatch({
+      changes: { from, to: line.to, insert: lead + head + body + "\n|||\n" },
+      selection: { anchor: start, head: start + body.length },
+      userEvent: "input.format",
+      scrollIntoView: true,
+    });
+    return true;
+  };
+}
+
+/** Inserts a template as a new block at the cursor, with its body selected for editing. */
+export const insertTemplateBlock = (view: EditorView, info: string, body: string) => latexBlock(info, body, false)(view);
+
+/** The `|||` block the cursor is in, as text another note could reuse; null elsewhere. */
+export function blockAtCursor(view: EditorView): { info: string; body: string } | null {
+  const s = spanAt(latexSpans(view.state.doc), view.state.selection.main.head);
+  return s && s.kind === "block" && s.closed ? { info: s.info, body: s.src.trim() } : null;
+}
+
+const TEMPLATES = {
+  mathBlock: ["", "\\int_0^1 x^2\\,dx = \\frac{1}{3}"],
+  tikz: ["tikz", "\\begin{tikzpicture}\n  \\draw[->] (0,0) -- (3,0) node[right] {$x$};\n  \\draw[->] (0,0) -- (0,2) node[above] {$y$};\n  \\draw[thick,blue] (0,0) .. controls (1,2) and (2,2) .. (3,0.5);\n\\end{tikzpicture}"],
+  plot: ["tikz", "\\begin{tikzpicture}\n  \\begin{axis}[xlabel=$x$, ylabel=$y$, grid=major, width=8cm, height=5cm]\n    \\addplot[red, thick, domain=-3:3, samples=80] {x^2 - 2};\n  \\end{axis}\n\\end{tikzpicture}"],
+  commutative: ["tikz", "\\begin{tikzcd}\n  A \\arrow[r, \"f\"] \\arrow[d, \"g\"'] & B \\arrow[d, \"h\"] \\\\\n  C \\arrow[r, \"k\"'] & D\n\\end{tikzcd}"],
+  circuit: ["tikz", "\\begin{circuitikz}\n  \\draw (0,0) to[V=$V$] (0,3) to[R=$R$] (3,3) to[C=$C$] (3,0) -- (0,0);\n\\end{circuitikz}"],
+  chemistry: ["tikz", "\\chemfig{*6(=-=-=-)}"],
+} as const;
+
 /** Every formatting action by id; shared by the key bindings and the native menu. */
-export const formatCommands = {
+export const formatCommands: Record<string, Cmd> = {
+  ...Object.fromEntries(
+    [...COLOR_LETTERS].flatMap((c) => [
+      [`hl-${c}`, fmtWrap(":", c)],
+      [`fg-${c}`, fmtWrap(";", c)],
+    ]),
+  ),
+  highlight: fmtWrap(":"),
+  underline: fmtWrap("+"),
+  superscript: fmtWrap("^"),
+  subscript: fmtWrap(","),
+  spoiler: fmtWrap("?"),
+  keycap: fmtWrap("="),
+  smallcaps: fmtWrap("!"),
+  lighter: fmtShade(-1),
+  darker: fmtShade(1),
+  mathInline: wrap("$"),
+  mathBlock: latexBlock(...TEMPLATES.mathBlock),
+  tikz: latexBlock(...TEMPLATES.tikz),
+  plot: latexBlock(...TEMPLATES.plot),
+  commutative: latexBlock(...TEMPLATES.commutative),
+  circuit: latexBlock(...TEMPLATES.circuit),
+  chemistry: latexBlock(...TEMPLATES.chemistry),
   bold: wrap("**"),
   italic: wrap("_"),
   strike: wrap("~~"),
@@ -179,8 +312,8 @@ export const formatCommands = {
   h4: heading(4),
   h5: heading(5),
   h6: heading(6),
-} satisfies Record<string, Cmd>;
-export type FormatId = keyof typeof formatCommands;
+};
+export type FormatId = string;
 
 export const formattingKeymap: KeyBinding[] = [
   { key: "Mod-b", run: formatCommands.bold },
@@ -190,5 +323,9 @@ export const formattingKeymap: KeyBinding[] = [
   { key: "Mod-k", run: formatCommands.link },
   { key: "Mod-t", run: formatCommands.todo },
   { key: "Mod-Alt-t", run: formatCommands.alignTable },
+  { key: "Mod-Shift-h", run: formatCommands.highlight },
+  { key: "Mod-u", run: formatCommands.underline },
+  { key: "Mod-Shift-m", run: formatCommands.mathInline },
+  { key: "Mod-Alt-m", run: formatCommands.mathBlock },
   ...([1, 2, 3, 4, 5, 6] as const).map((n) => ({ key: `Mod-${n}`, run: formatCommands[`h${n}` as FormatId] })),
 ];

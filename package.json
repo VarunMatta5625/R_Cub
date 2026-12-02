@@ -8,7 +8,9 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "test": "vitest run"
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "check": "pnpm typecheck && pnpm test && pnpm build && cargo test --manifest-path src-tauri/Cargo.toml"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",
@@ -21,11 +23,15 @@
     "@codemirror/view": "^6.44.2",
     "@lezer/highlight": "^1.2.5",
     "@lezer/markdown": "^1.8.3",
+    "@prinsss/dvi2html": "^0.0.1",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-opener": "^2.7.3",
+    "buffer": "^6.0.3",
     "compromise": "^14.21.0",
     "dompurify": "^3.5.0",
+    "fflate": "^0.8.3",
+    "katex": "^0.19.1",
     "lucide-react": "^1.85.0",
     "marked": "^18.4.0",
     "react": "^19.1.0",
@@ -35,6 +41,7 @@
   "devDependencies": {
     "@tauri-apps/cli": "^2",
     "@types/dompurify": "^3.2.0",
+    "@types/katex": "^0.16.8",
     "@types/node": "^26.6.11",
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
@@ -42,5 +49,6 @@
     "typescript": "~6.0.3",
     "vite": "^8.0.16",
     "vitest": "^5.1.2"
-  }
+  },
+  "packageManager": "pnpm@10.26.1"
 }

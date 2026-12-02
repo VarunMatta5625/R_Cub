@@ -7,7 +7,11 @@ import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, typ
 import { classHighlighter } from "@lezer/highlight";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { attachmentUrl } from "../lib/api";
+import { showMenuAt } from "../components/ContextMenu";
+import { scanFormats, splitAlt, type FormatMark, type FormatSpan } from "../lib/ext";
 import { scan, type Token } from "../lib/parse";
+import { endImageDrag, imageMenu, setImageWidth, startImageDrag } from "./imageActions";
+import { latexSpans, spanAt } from "./latexWidgets";
 
 export const hideSyntax = Facet.define<boolean, boolean>({ combine: (v) => v[0] ?? true });
 
@@ -60,22 +64,61 @@ class HrWidget extends WidgetType {
   }
 }
 
+/** An image in the note. Drag its corner to resize, drag the picture to move it, right-click for more. */
 class ImageWidget extends WidgetType {
   constructor(
     readonly src: string,
+    /** Alt text as written; it may end in a width, `photo|300`. */
     readonly alt: string,
+    /** Attachment file name, or null for a web image. */
+    readonly name: string | null,
   ) {
     super();
   }
   toDOM(view: EditorView) {
+    const { text, width } = splitAlt(this.alt);
+    const wrap = document.createElement("span");
+    wrap.className = "cm-image-wrap";
+    wrap.draggable = true;
     const img = document.createElement("img");
     img.className = "cm-image";
     img.src = this.src;
-    img.alt = this.alt;
+    img.alt = text;
+    if (width) img.style.width = width + "px";
     img.draggable = false;
     img.decoding = "async"; // large pasted screenshots decode off the main thread
     img.addEventListener("load", () => view.requestMeasure());
-    return img;
+    const grip = document.createElement("span");
+    grip.className = "cm-image-grip";
+    grip.title = "Drag to resize";
+    wrap.append(img, grip);
+
+    wrap.addEventListener("dragstart", (e) => startImageDrag(e, view, wrap));
+    wrap.addEventListener("dragend", endImageDrag);
+    wrap.addEventListener("contextmenu", (e) => showMenuAt(e, imageMenu(view, wrap, this.name)));
+    grip.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      grip.setPointerCapture(e.pointerId);
+      const x0 = e.clientX;
+      const w0 = img.getBoundingClientRect().width;
+      const limit = (view.contentDOM.clientWidth || 4000) - 8;
+      const size = (ev: PointerEvent) => Math.round(Math.min(limit, Math.max(40, w0 + ev.clientX - x0)));
+      const move = (ev: PointerEvent) => {
+        img.style.width = size(ev) + "px";
+        view.requestMeasure();
+      };
+      const up = (ev: PointerEvent) => {
+        grip.removeEventListener("pointermove", move);
+        grip.removeEventListener("pointerup", up);
+        grip.removeEventListener("pointercancel", up);
+        setImageWidth(view, wrap, size(ev));
+      };
+      grip.addEventListener("pointermove", move);
+      grip.addEventListener("pointerup", up);
+      grip.addEventListener("pointercancel", up);
+    });
+    return wrap;
   }
   eq(o: ImageWidget) {
     return o.src === this.src && o.alt === this.alt;
@@ -96,6 +139,29 @@ function tokensOf(doc: Text): Token[] {
   let t = scanCache.get(doc);
   if (!t) scanCache.set(doc, (t = scan(doc.toString())));
   return t;
+}
+const formatCache = new WeakMap<Text, FormatSpan[]>();
+function formatsOf(doc: Text): FormatSpan[] {
+  let f = formatCache.get(doc);
+  if (!f) formatCache.set(doc, (f = scanFormats(doc.toString(), latexSpans(doc))));
+  return f;
+}
+const FORMAT_CLASS: Record<FormatMark, string> = {
+  ":": "fmt-hl",
+  ";": "fmt-fg",
+  "+": "fmt-ul",
+  "^": "fmt-sup",
+  ",": "fmt-sub",
+  "?": "fmt-spoiler",
+  "=": "fmt-kbd",
+  "!": "fmt-sc",
+};
+const formatMarks = new Map<string, Decoration>();
+function formatMark(f: FormatSpan): Decoration {
+  const cls = FORMAT_CLASS[f.mark] + (f.color ? " fmt-c-" + f.color : "");
+  let d = formatMarks.get(cls);
+  if (!d) formatMarks.set(cls, (d = Decoration.mark({ class: cls })));
+  return d;
 }
 const hidden = Decoration.replace({});
 const lineDeco = (cls: string) => Decoration.line({ class: cls });
@@ -131,11 +197,14 @@ function build(view: EditorView): DecorationSet {
     }
   };
 
+  const latex = latexSpans(doc);
   for (const { from, to } of view.visibleRanges) {
     syntaxTree(state).iterate({
       from,
       to,
       enter: (ref) => {
+        // LaTeX is not markdown: nothing inside a closed block or $math$ gets markdown styling.
+        if (latex.length && spanAt(latex, ref.from)?.closed) return false;
         const name = ref.name;
         const heading = /^ATXHeading([1-6])$/.exec(name);
         if (heading) return void lines(ref.from, ref.to, "cm-h cm-h" + heading[1]);
@@ -226,11 +295,12 @@ function build(view: EditorView): DecorationSet {
             break;
           case "Image": {
             const url = ref.node.getChild("URL");
-            const src = url ? imageSrc(doc.sliceString(url.from, url.to)) : null;
+            const urlText = url ? doc.sliceString(url.from, url.to) : "";
+            const src = url ? imageSrc(urlText) : null;
             const touched = state.selection.ranges.some((r) => r.to >= ref.from && r.from <= ref.to);
             if (src && !touched) {
               const alt = doc.sliceString(ref.from, ref.to).match(/^!\[([^\]]*)\]/)?.[1] ?? "";
-              out.push(Decoration.replace({ widget: new ImageWidget(src, alt) }).range(ref.from, ref.to));
+              out.push(Decoration.replace({ widget: new ImageWidget(src, alt, urlText.startsWith("att:") ? urlText.slice(4) : null) }).range(ref.from, ref.to));
             } else out.push(dim.range(ref.from, ref.to));
             return false;
           }
@@ -246,6 +316,13 @@ function build(view: EditorView): DecorationSet {
         }
       },
     });
+  }
+
+  // <:highlight:><y> and the other format marks; delimiters hide away from the cursor line.
+  for (const f of formatsOf(doc)) {
+    if (f.open[1] < f.close[0]) out.push(formatMark(f).range(f.open[1], f.close[0]));
+    syn(f.open[0], f.open[1]);
+    syn(f.close[0], f.close[1]);
   }
 
   // #tags and [[wiki links]] come from the shared scanner so the editor always agrees with the index.

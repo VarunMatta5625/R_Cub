@@ -34,6 +34,11 @@ describe("links", () => {
 });
 
 describe("plain text", () => {
+  it("keeps a sized image's alt text but not its width", () => {
+    expect(plainText("see ![cat|200](att:a.png) here")).toBe("see cat here");
+    expect(analyze("![|300](att:a.png)").hasImages).toBe(true);
+  });
+
   it("drops image and link targets and wiki brackets", () => {
     expect(plainText("a ![alt](att:x.png) b [site](http://u) [[Note|alias]] [[Other]]")).toBe("a alt b site alias Other");
   });

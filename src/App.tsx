@@ -17,6 +17,8 @@ import { selectFirstIfNeeded, useApp } from "./store";
 
 // Rarely-open panels load on first use instead of at startup.
 const Inspector = lazy(() => import("./components/Inspector").then((m) => ({ default: m.Inspector })));
+const TemplatePicker = lazy(() => import("./components/TemplatePicker").then((m) => ({ default: m.TemplatePicker })));
+const CropDialog = lazy(() => import("./components/CropDialog").then((m) => ({ default: m.CropDialog })));
 const SettingsModal = lazy(() => import("./components/SettingsModal").then((m) => ({ default: m.SettingsModal })));
 
 const WIDTHS = { narrow: "540px", medium: "680px", wide: "860px", full: "100%" } as const;
@@ -96,6 +98,12 @@ function onKeyDown(e: KeyboardEvent) {
       if (e.shiftKey && !e.altKey) {
         const id = activeNote();
         if (id) return run(() => void api.summary(id).then((n) => s.setFlag(id, "pinned", !n.pinned)));
+      }
+      break;
+    case "KeyT":
+      if (e.shiftKey && !e.altKey) {
+        const id = activeNote();
+        if (id) return run(() => s.set({ modal: { type: "templates", noteId: id } }));
       }
       break;
     case "Backspace":
@@ -236,6 +244,16 @@ export default function App() {
         </Suspense>
       )}
       {modal?.type === "quickopen" && <QuickOpen split={modal.split} />}
+      {modal?.type === "templates" && (
+        <Suspense fallback={null}>
+          <TemplatePicker noteId={modal.noteId} />
+        </Suspense>
+      )}
+      {modal?.type === "crop" && (
+        <Suspense fallback={null}>
+          <CropDialog name={modal.name} onDone={modal.onDone} />
+        </Suspense>
+      )}
       {modal?.type === "setLock" && <SetLockDialog noteId={modal.noteId} />}
       {modal?.type === "prompt" && <PromptDialog {...modal} />}
       {toast && <div className="toast">{toast}</div>}

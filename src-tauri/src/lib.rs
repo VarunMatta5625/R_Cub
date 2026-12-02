@@ -178,6 +178,55 @@ async fn save_attachment(paths: State<'_, Paths>, queue: State<'_, ocr::OcrQueue
     Ok(name)
 }
 
+/// Attachment names are file names the app made itself; anything else never touches the disk.
+fn safe_name(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+}
+
+/// Text found inside an attached image. Uses the result the background reader already stored, or reads the image now.
+#[tauri::command]
+async fn image_text(app: tauri::AppHandle, name: String) -> Result<String> {
+    if !safe_name(&name) {
+        return Err("bad attachment name".into());
+    }
+    let store = app.state::<Store>();
+    if let Some(text) = store.attachment_text(&name)? {
+        return Ok(text);
+    }
+    let path = app.state::<Paths>().attachments.join(&name);
+    tauri::async_runtime::spawn_blocking(move || {
+        if !ocr::is_image(&name) || !path.is_file() {
+            return Err("this attachment is not an image that can be read".to_string());
+        }
+        let text = ocr::recognize(&path)?.trim().to_string();
+        app.state::<Store>().set_attachment_text(&name, &text).map_err(|e| e.to_string())?;
+        Ok(text)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(Into::into)
+}
+
+/// Puts text on the macOS clipboard. The webview only allows that during a click in the page, which a native menu is not.
+#[tauri::command]
+async fn copy_text(text: String) -> Result<()> {
+    use std::io::Write;
+    let mut child = std::process::Command::new("pbcopy").stdin(std::process::Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+    child.stdin.take().ok_or("pbcopy has no input")?.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+    child.wait().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// The user's saved LaTeX templates, as the JSON the frontend wrote.
+#[tauri::command]
+async fn templates_get(store: State<'_, Store>) -> Result<String> {
+    Ok(store.kv_get("templates")?.unwrap_or_else(|| "[]".into()))
+}
+#[tauri::command]
+async fn templates_set(store: State<'_, Store>, json: String) -> Result<()> {
+    store.kv_set("templates", &json)
+}
+
 #[tauri::command]
 async fn read_text_file(path: String) -> Result<String> {
     Ok(std::fs::read_to_string(path).map_err(|e| e.to_string())?)
@@ -286,7 +335,7 @@ pub fn run() {
                     .unwrap()
             };
             let name = request.uri().path().trim_start_matches('/').to_string();
-            let safe = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
+            let safe = safe_name(&name);
             let dir = ctx.app_handle().state::<Paths>().attachments.clone();
             match safe.then(|| std::fs::read(dir.join(&name)).ok()).flatten() {
                 Some(bytes) => respond(200, mime_for(&name), bytes),
@@ -333,7 +382,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_notes, get_note, note_summary, create_note, save_note, set_flag, delete_note, empty_trash, counts, tag_pairs,
             lock_note, unlock_note, remove_lock, backlinks, find_by_title, suggest_titles, versions, version_body,
-            bodies_for_tag, save_attachment, read_text_file, write_text_file, backup_db, export_all, quit_app, print_page,
+            bodies_for_tag, save_attachment, image_text, copy_text, templates_get, templates_set, read_text_file, write_text_file, backup_db, export_all, quit_app, print_page,
             sync_folder, sync_set_folder, sync_now, bio_available, bio_has, bio_remember, bio_unlock
         ])
         .build(tauri::generate_context!())

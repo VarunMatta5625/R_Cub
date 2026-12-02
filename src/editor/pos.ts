@@ -4,6 +4,7 @@
 import { syntaxTree } from "@codemirror/language";
 import { Decoration, ViewPlugin, type DecorationSet, type EditorView, type ViewUpdate } from "@codemirror/view";
 import type { Extension, Range } from "@codemirror/state";
+import { maskLatex } from "../lib/ext";
 
 type Nlp = (text: string) => { json: (o: unknown) => { terms: { text: string; offset: { start: number; length: number }; tags: string[] }[] }[] };
 
@@ -27,7 +28,7 @@ function classOf(tags: string[]): string | null {
 
 /** Same-length copy with markdown punctuation and URLs blanked so the tagger sees prose. */
 function mask(text: string): string {
-  return text.replace(/https?:\/\/\S+|!?\[\[[^\]]*\]\]|[`*_~#>|\[\]()]/g, (m) => " ".repeat(m.length));
+  return maskLatex(text).replace(/https?:\/\/\S+|!?\[\[[^\]]*\]\]|<[:;+^,?=!]|[:;+^,?=!]>(?:<[yorpubcgnk][123]?>)?|[`*_~#>|\[\]()]/g, (m) => " ".repeat(m.length));
 }
 
 export function posHighlight(nlp: Nlp): Extension {
@@ -40,7 +41,7 @@ export function posHighlight(nlp: Nlp): Extension {
     for (const sentence of nlp(mask(text)).json({ offset: true })) {
       for (const t of sentence.terms) {
         const cls = classOf(t.tags);
-        if (cls) spans.push({ from: t.offset.start, to: t.offset.start + t.offset.length, cls });
+        if (cls && t.offset.length > 0) spans.push({ from: t.offset.start, to: t.offset.start + t.offset.length, cls });
       }
     }
     if (cache.size > CACHE_LIMIT) cache.clear();

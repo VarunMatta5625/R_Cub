@@ -13,13 +13,15 @@
   <img src="docs/screenshots/hero-dark.png" alt="Cub in dark mode: tag sidebar, note list and live-preview editor">
 </p>
 
-Cub is a personal, desktop-only (macOS) app. Notes are plain markdown stored in one local SQLite file. No account, no server, no telemetry. Built with Tauri 2, React, CodeMirror 6 and SQLite (FTS5), it ships as a 7.8 MB `.app`.
+Cub is a personal, desktop-only (macOS) app. Notes are plain markdown stored in one local SQLite file. No account, no server, no telemetry. Built with Tauri 2, React, CodeMirror 6 and SQLite (FTS5), it ships as a 14 MB `.app`.
 
 > **About the screenshots.** They are the real Cub interface rendered with sample notes. The window is shown without the native macOS title bar and sidebar vibrancy, which only exist in the packaged app.
 
 ## Highlights
 
 - **Live-preview markdown.** Headings, bold, links, task lists and code render as you type. Syntax marks reappear only on the line your cursor is on.
+- **LaTeX and diagrams.** `$$...$$` and `$...$` render as math. A fenced block between lines of `|||` renders as an equation or, for TikZ, pgfplots, tikz-cd, circuitikz and chemfig, as a drawing. Errors show in red with TeX's own message. See [LaTeX and marks](#latex-and-marks).
+- **Highlights and extra formatting.** `<:text:><y>` highlights, `<;text;><r>` colours text, and there are underline, super and subscript, spoiler, keycap and small caps marks.
 - **Tags that nest.** Write `#work/atlas` anywhere in a note and the sidebar builds the tree.
 - **Wiki links and backlinks.** `[[Other note]]` links notes, with autocomplete and a backlinks list.
 - **Split panes.** Read one note while writing another. Drag the divider to resize, double-click to even out.
@@ -108,11 +110,41 @@ Light, Paper, Graphite, Midnight, Solarized Dark, Nord and Ink (OLED). Pick one 
 - **Daily note.** ⇧⌘D opens today's note (named `YYYY-MM-DD`, tagged `#daily`), creating it if needed.
 - **Quick note from anywhere.** ⇧⌘Space brings Cub forward from any app.
 - **Image OCR.** Text inside pasted images is recognised with Apple Vision on a background thread and becomes searchable.
+- **Images you can work with.** Paste or drop a picture. Drag its corner to resize (saved as `![alt|300](...)`), drag the picture to move it, or right-click to crop it, copy the text recognised in it, or insert that text below.
 - **Import and export.** Import markdown files. Export a note as Markdown, HTML or PDF, or everything as a folder of Markdown.
 - **Automatic backups.** A rolling daily copy of the database (last 7) is kept in `backups/`.
 - **Sync.** Settings → Sync keeps notes in step through a folder, one JSON file per note. Locked notes stay encrypted. An edit made on two Macs keeps both versions (the older becomes a "conflict copy").
 - **Tables, code blocks, task lists, quotes**, with ⌥⌘T to align a markdown table.
 - **Pin, archive, trash** and a Todo view across every note with open tasks.
+
+## LaTeX and marks
+
+### Math and figures
+
+- Inline math is written `$E=mc^2$`; display math is `$$ ... $$`.
+- A block starts with a line `|||` and ends with a line `|||`, the way a code fence uses backticks. Add a word after the opening fence (`|||tikz`, `|||tex`, `|||math`) to force how it is rendered; otherwise Cub picks from the content.
+- Equations go through KaTeX, including `\ce{...}` chemistry. If KaTeX cannot handle an equation, a real TeX engine takes over, so `align`, `cases` and other AMS environments work.
+- Graphics (`tikzpicture`, `axis`, `tikzcd`, `circuitikz`, `\chemfig`, 3D plots) and plain LaTeX text are typeset by a real TeX engine compiled to WebAssembly, then drawn as SVG that follows the theme's text colour. Packages and TikZ libraries are loaded for you from what the code uses. Only TeX Live files bundled in the app are available; nothing is downloaded or read from disk.
+- Click a rendered block to edit it. The source appears with a live preview below, refreshed shortly after you stop typing. A failure replaces the figure with a red message, such as "Undefined control sequence", and the offending line.
+- Type a backslash inside math to get command completion.
+- ⇧⌘T opens the template picker: equations, plots, bar charts, 3D surfaces, flowcharts, trees, state machines, commutative diagrams, circuits and molecules, each with a live preview. Put the cursor in any `|||` block and choose Format → Math and Diagrams → Save Block as Template to keep your own; they are stored in the database, so backups include them.
+- HTML export embeds math and figures. The first figure of a session takes a moment while the engine starts; later ones are cached.
+
+### Highlights and marks
+
+Wrap text in a mark, then an optional colour in angle brackets. The default colour is yellow for highlights and red for text colour.
+
+| Syntax | Result |
+| --- | --- |
+| `<:text:><y>` | highlight |
+| `<;text;><r>` | coloured text |
+| `<+text+>` or `<+text+><b>` | underline, optionally coloured |
+| `<^x^>`, `<,x,>` | superscript, subscript |
+| `<?text?>` | spoiler, blurred until hovered |
+| `<=K=>` | keycap |
+| `<!text!>` | small caps |
+
+Colours: `y` yellow, `o` orange, `r` red, `p` pink, `u` purple, `b` blue, `c` cyan, `g` green, `n` brown, `k` gray. Add `1` (light), `2` (normal) or `3` (dark), for example `<y3>`. ⇧⌘H highlights the selection, ⌘U underlines, and the Format menu has colours, lighter and darker shades, and templates for TikZ drawings, plots, commutative diagrams, circuits and chemical structures.
 
 ## Keyboard shortcuts
 
@@ -129,6 +161,9 @@ Light, Paper, Graphite, Midnight, Solarized Dark, Nord and Ink (OLED). Pick one 
 | Toggle sidebar / note list | ⌥⌘S / ⌥⌘L |
 | Bold, italic, strike, code | ⌘B, ⌘I, ⇧⌘X, ⌘E |
 | Headings, todo, link | ⌘1–6, ⌘T, ⌘K |
+| Highlight, underline | ⇧⌘H, ⌘U |
+| Inline math, LaTeX block | ⇧⌘M, ⌥⌘M |
+| Insert LaTeX template | ⇧⌘T |
 | Align table | ⌥⌘T |
 | Follow link or tag | ⌘-click (⌥⌘-click opens in a split) |
 | Daily note | ⇧⌘D |
@@ -164,6 +199,7 @@ cd src-tauri && cargo test    # store, search, encryption
 | Shell | Tauri 2 (Rust), native menus, window vibrancy |
 | UI | React 19, Zustand, Vite |
 | Editor | CodeMirror 6 with custom live-preview and focus extensions |
+| LaTeX | KaTeX for equations; TeX (TikZJax build, WebAssembly) in a Web Worker for figures; dvi2html to SVG |
 | Storage | SQLite with FTS5 (rusqlite, bundled) |
 | Crypto | Argon2id + AES-256-GCM per locked note |
 | macOS APIs | Vision (OCR), LocalAuthentication (Touch ID), Keychain |
@@ -179,6 +215,9 @@ docs/           README images
 The note list loads 80 rows at a time and more as you scroll. The Inspector, Settings and the Markdown/HTML renderer load on first use. The part-of-speech tagger loads only when syntax highlighting is on. Live word counts run only while the Inspector or focus mode is showing.
 
 ### Good to know
+
+- The LaTeX engine adds about 6 MB of bundled files (TeX binary, format dump, TeX Live support files and math fonts). It loads only when a note has a block that needs it. The DVI to SVG converter, dvi2html, is GPL-3.0; the TeX engine port and TeX Live files carry their own licences (LPPL and others).
+- The TeX engine has no non-Latin font sets; accents and common symbols are transliterated, and anything else fails with a red error.
 
 - Closing the window hides it and the app keeps running. Click the Dock icon or press ⇧⌘Space to bring it back. Quit with ⌘Q so pending edits are flushed. Quitting from the Dock menu skips that flush, so the last ~0.25 s of typing can be lost.
 - Sync works between Macs running Cub. There is no iPhone or iPad app.

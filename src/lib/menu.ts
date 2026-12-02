@@ -2,7 +2,8 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { formatCommands, type FormatId } from "../editor/commands";
-import { editorText, execFormat, flushAll } from "../editor/registry";
+import { blockAtCursor, editorText, execFormat, flushAll } from "../editor/registry";
+import { addUserTemplate } from "../latex/templates";
 import { useApp } from "../store";
 import { api } from "./api";
 import { exportHtml, exportMarkdown, printNote } from "./exportNote";
@@ -37,6 +38,23 @@ async function exportActive(kind: "md" | "html" | "pdf") {
     if (kind === "md") await exportMarkdown(n.title, body);
     else if (kind === "html") await exportHtml(n.title, body);
     else await printNote(body);
+  });
+}
+
+/** Asks for a name and stores the LaTeX block under the cursor as a template of the user's own. */
+export function saveBlockAsTemplate(noteId: string) {
+  const s = useApp.getState();
+  const block = blockAtCursor(noteId);
+  if (!block) return s.notify("Click inside a ||| block first, then save it as a template");
+  s.set({
+    modal: {
+      type: "prompt",
+      title: "Save as template",
+      label: "Template name",
+      initial: "",
+      confirm: "Save",
+      onSubmit: (name) => void addUserTemplate(name, block.info, block.body).then(() => useApp.getState().notify("Template saved")).catch((e) => useApp.getState().notify("Could not save: " + e)),
+    },
   });
 }
 
@@ -104,6 +122,10 @@ function run(id: string) {
       return flag("archived");
     case "note_trash":
       return flag("trashed");
+    case "tpl_insert":
+      return withActiveNote((n) => s.set({ modal: { type: "templates", noteId: n } }));
+    case "tpl_save":
+      return withActiveNote((n) => saveBlockAsTemplate(n));
     case "note_lock":
       return withActiveNote((n) => s.set({ modal: { type: "setLock", noteId: n } }));
     case "note_duplicate":
