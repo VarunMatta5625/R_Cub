@@ -3,13 +3,15 @@
 import type { EditorView } from "@codemirror/view";
 import type { MenuItem } from "../components/ContextMenu";
 import { api } from "../lib/api";
+import { isCaptionLine, isPictureLine } from "../lib/captions";
 import { imageRefAt, splitAlt, withWidth } from "../lib/ext";
 import { useApp } from "../store";
+import { noteIdOf } from "./noteId";
 
 const notify = (m: string) => useApp.getState().notify(m);
 
 /** Document range of the image reference a widget stands for. */
-function refOf(view: EditorView, wrap: HTMLElement) {
+export function refOf(view: EditorView, wrap: HTMLElement) {
   const from = view.posAtDOM(wrap);
   const ref = imageRefAt(view.state.sliceDoc(from, from + 4000), 0);
   return ref ? { from, to: from + ref.to, alt: [from + ref.alt[0], from + ref.alt[1]] as const, url: [from + ref.url[0], from + ref.url[1]] as const } : null;
@@ -65,6 +67,24 @@ async function insertTextBelow(view: EditorView, wrap: HTMLElement, name: string
   view.dispatch({ changes: { from: at, insert: "\n\n" + text }, userEvent: "input.image", scrollIntoView: true });
 }
 
+/** The picture's line, and its caption line if it has one; null when the picture shares its line. */
+function captionOf(view: EditorView, from: number) {
+  const { doc } = view.state;
+  const line = doc.lineAt(from);
+  if (!isPictureLine(line.text)) return null;
+  const next = line.number < doc.lines ? doc.line(line.number + 1) : null;
+  return { line, caption: next && isCaptionLine(next.text) ? next : null };
+}
+
+function editCaption(view: EditorView, wrap: HTMLElement) {
+  const r = refOf(view, wrap);
+  const at = r && captionOf(view, r.from);
+  if (!at) return;
+  const changes = at.caption ? undefined : { from: at.line.to, insert: "\n^ " };
+  view.dispatch({ changes, selection: { anchor: at.caption ? at.caption.to : at.line.to + 3 }, userEvent: "input.image", scrollIntoView: true });
+  view.focus();
+}
+
 const SIZES: [string, number][] = [
   ["Small (240 px)", 240],
   ["Medium (400 px)", 400],
@@ -75,14 +95,19 @@ export function imageMenu(view: EditorView, wrap: HTMLElement, name: string | nu
   const r = refOf(view, wrap);
   const current = r ? splitAlt(view.state.sliceDoc(r.alt[0], r.alt[1])).width : undefined;
   const local = name !== null;
+  // An encrypted picture cannot be read for text.
+  const readable = local && !name.endsWith(".enc");
+  const at = r && captionOf(view, r.from);
   return [
-    { label: "Copy Text from Image", disabled: !local, onClick: () => void copyText(name!) },
-    { label: "Insert Text Below", disabled: !local, onClick: () => void insertTextBelow(view, wrap, name!) },
+    { label: at?.caption ? "Edit Caption" : "Add Caption", disabled: !at, onClick: () => editCaption(view, wrap) },
+    { sep: true },
+    { label: "Copy Text from Image", disabled: !readable, onClick: () => void copyText(name!) },
+    { label: "Insert Text Below", disabled: !readable, onClick: () => void insertTextBelow(view, wrap, name!) },
     { sep: true },
     {
       label: "Crop…",
       disabled: !local,
-      onClick: () => useApp.getState().set({ modal: { type: "crop", name: name!, onDone: (n, scale) => replaceUrl(view, wrap, n, scale) } }),
+      onClick: () => useApp.getState().set({ modal: { type: "crop", name: name!, noteId: view.state.facet(noteIdOf), onDone: (n, scale) => replaceUrl(view, wrap, n, scale) } }),
     },
     { sep: true },
     ...SIZES.map(([label, w]): MenuItem => ({ label, checked: current === w, onClick: () => setImageWidth(view, wrap, w) })),
@@ -104,8 +129,10 @@ export const IMAGE_DRAG_TYPE = "application/x-cub-image";
 export function startImageDrag(e: DragEvent, view: EditorView, wrap: HTMLElement) {
   const r = refOf(view, wrap);
   if (!r || !e.dataTransfer) return e.preventDefault();
-  const md = view.state.sliceDoc(r.from, r.to);
-  dragged = { view, from: r.from, to: r.to, md };
+  // A caption travels with its picture.
+  const to = captionOf(view, r.from)?.caption?.to ?? r.to;
+  const md = view.state.sliceDoc(r.from, to);
+  dragged = { view, from: r.from, to, md };
   e.dataTransfer.setData(IMAGE_DRAG_TYPE, md);
   e.dataTransfer.setData("text/plain", md);
   e.dataTransfer.effectAllowed = "move";
@@ -145,12 +172,13 @@ export function dropImage(e: DragEvent, view: EditorView): boolean {
   // one of the two blank lines around it.
   const sdoc = d.view.state.doc;
   const src = sdoc.lineAt(d.from);
-  const alone = src.from === d.from && src.to === d.to;
+  const last = sdoc.lineAt(d.to);
+  const alone = src.from === d.from && last.to === d.to;
   const cut = { from: d.from, to: d.to };
   let cutFrom = d.from;
   if (alone) {
-    cut.to = Math.min(sdoc.length, src.to + 1);
-    const next = src.number < sdoc.lines ? sdoc.line(src.number + 1) : null;
+    cut.to = Math.min(sdoc.length, last.to + 1);
+    const next = last.number < sdoc.lines ? sdoc.line(last.number + 1) : null;
     const prevBlank = src.number > 1 && sdoc.line(src.number - 1).text.trim() === "";
     if (next && next.text.trim() === "" && prevBlank) cut.to = Math.min(sdoc.length, next.to + 1);
     else if (!next && src.from > 0) cutFrom = (prevBlank ? sdoc.line(src.number - 1).from : src.from) - 1; // last line: take the newline before it, and the blank line

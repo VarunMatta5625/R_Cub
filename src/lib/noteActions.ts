@@ -5,6 +5,8 @@ import { api, type Summary } from "./api";
 import { exportHtml, exportMarkdown, printNote } from "./exportNote";
 import { analyze } from "./parse";
 import { useApp } from "../store";
+import { attachPdf } from "./pdfAttach";
+import { fillTemplate, needsTitle, saveNoteTemplate, type NoteTemplate } from "./noteTemplates";
 
 async function bodyOf(n: Summary): Promise<string | null> {
   const live = editorText(n.id);
@@ -14,6 +16,41 @@ async function bodyOf(n: Summary): Promise<string | null> {
     return null;
   }
   return (await api.get(n.id)).body;
+}
+
+/** Starts a new note from a template, asking for the title if the template uses one. */
+export function createFromTemplate(t: NoteTemplate) {
+  const app = useApp.getState();
+  const make = (title: string) => {
+    const { view, tag } = useApp.getState();
+    const body = fillTemplate(t.body, title.trim());
+    // Made inside a tag's list, the note takes that tag so that it shows up there.
+    void useApp
+      .getState()
+      .newNote({ body: view === "tag" && tag ? `${body.trimEnd()}\n\n#${tag.includes(" ") ? tag + "#" : tag}\n` : body })
+      .catch((e) => useApp.getState().notify(String(e)));
+  };
+  if (!needsTitle(t.body)) return make("");
+  app.set({ modal: { type: "prompt", title: t.name, label: "Title", initial: "", confirm: "Create", onSubmit: make } });
+}
+
+/** Asks for a name and keeps the note's text as a template of the user's own. */
+export async function saveAsTemplate(n: Summary) {
+  const app = useApp.getState();
+  // A template is stored readable and synced, so a locked note never becomes one.
+  if (n.locked) return app.notify("A locked note cannot be saved as a template");
+  const body = await bodyOf(n);
+  if (body === null) return;
+  app.set({
+    modal: {
+      type: "prompt",
+      title: "Save as note template",
+      label: "Template name (pictures and PDFs are left out)",
+      initial: n.title,
+      confirm: "Save",
+      onSubmit: (name) => void saveNoteTemplate(name, body).then(() => useApp.getState().notify("Template saved")).catch((e) => useApp.getState().notify("Could not save: " + e)),
+    },
+  });
 }
 
 async function removeLock(n: Summary) {
@@ -58,6 +95,13 @@ export function noteMenu(n: Summary): MenuItem[] {
         app.setFocus(true);
       },
     },
+    {
+      label: "Attach PDF…",
+      onClick: guard(async () => {
+        app.openNote(n.id);
+        await attachPdf(n.id);
+      }),
+    },
     { label: "Info, Outline and History", onClick: () => app.set({ inspectorOpen: true }) },
     { label: n.archived ? "Unarchive" : "Archive", onClick: guard(() => app.setFlag(n.id, "archived", !n.archived)) },
     n.locked
@@ -66,14 +110,18 @@ export function noteMenu(n: Summary): MenuItem[] {
     {
       label: "Duplicate",
       onClick: guard(async () => {
-        const body = await bodyOf(n);
-        if (body !== null) await app.newNote({ body, split: false });
+        let body = await bodyOf(n);
+        if (body === null) return;
+        // The copy is an ordinary note, so it needs readable copies of encrypted attachments.
+        if (n.locked) body = await api.revealAttachments(n.id, body);
+        await app.newNote({ body, split: false });
       }),
     },
+    ...(n.locked ? [] : [{ label: "Save as Note Template…", onClick: guard(() => saveAsTemplate(n)) }]),
     { sep: true },
     { label: "Export as Markdown…", onClick: exp(exportMarkdown) },
-    { label: "Export as HTML…", onClick: exp(exportHtml) },
-    { label: "Print / Save as PDF…", onClick: exp((_t, body) => printNote(body)) },
+    { label: "Export as HTML…", onClick: exp((title, body) => exportHtml(title, body, n.id)) },
+    { label: "Print / Save as PDF…", onClick: exp((_t, body) => printNote(body, n.id)) },
     {
       label: "Copy Markdown",
       onClick: guard(async () => {

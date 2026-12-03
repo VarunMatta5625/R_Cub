@@ -86,6 +86,21 @@ CREATE TABLE IF NOT EXISTS attachment_text(
   text TEXT NOT NULL
 );
 CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(title, body, tokenize='unicode61 remove_diacritics 2');
+CREATE TABLE IF NOT EXISTS records(
+  kind TEXT NOT NULL,
+  key TEXT NOT NULL,
+  value TEXT,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY(kind, key)
+);
+CREATE TABLE IF NOT EXISTS meaning(
+  note_id TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL,
+  hash INTEGER NOT NULL,
+  vector BLOB NOT NULL,
+  PRIMARY KEY(note_id, seq)
+);
+CREATE TABLE IF NOT EXISTS meaning_done(note_id TEXT PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE);
 ";
 
 /// Separates a note's own text from the text recognised in its images inside the search index.
@@ -200,6 +215,25 @@ fn summary_from_row(r: &rusqlite::Row) -> rusqlite::Result<Summary> {
     })
 }
 
+/// SQLite's `snippet()` takes time with the square of the matches: seconds for one keystroke in a note
+/// holding a textbook. Beyond this many characters the excerpt is cut here instead.
+const SNIPPET_LIMIT: usize = 100_000;
+/// Stands in for the snippet of such a note until it is cut.
+const LONG_NOTE: &str = "\u{3}";
+
+/// The words around the first place `term` appears, marked the way `snippet()` marks them.
+fn excerpt(text: &str, term: &str) -> Option<String> {
+    // ASCII lowering keeps every byte where it was, so positions carry over to `text`.
+    // Word search matches from the start of a word, so the highlight must too.
+    let (lower, term) = (text.to_ascii_lowercase(), term.to_ascii_lowercase());
+    let at = lower.match_indices(&term).map(|(i, _)| i).find(|&i| !text[..i].ends_with(char::is_alphanumeric))?;
+    let end = at + term.len();
+    let clean = |s: &str| s.replace(['\n', '\u{c}', '\u{1}'], " ");
+    let from = text[..at].char_indices().rev().nth(40).map_or(0, |(i, _)| i);
+    let to = text[end..].char_indices().nth(90).map_or(text.len(), |(i, _)| end + i);
+    Some(format!("…{}\u{1}{}\u{2}{}…", clean(&text[from..at]), clean(&text[at..end]), clean(&text[end..to])))
+}
+
 fn like_escape(s: &str) -> String {
     s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
 }
@@ -207,6 +241,8 @@ fn like_escape(s: &str) -> String {
 #[derive(Default, Debug, PartialEq)]
 struct Query {
     fts: Option<String>,
+    /// The first word looked for, to cut an excerpt from very long notes.
+    term: Option<String>,
     flags: Vec<&'static str>,
     tags: Vec<String>,
 }
@@ -274,6 +310,9 @@ fn parse_query(input: &str) -> Query {
         }
         let star = if quoted { "" } else { "*" };
         let term = format!("{}\"{}\"{}", if title_only { "title : " } else { "" }, text, star);
+        if !negated && q.term.is_none() {
+            q.term = Some(text.clone());
+        }
         if negated { neg.push(term) } else { pos.push(term) }
     }
     if !pos.is_empty() {
@@ -284,6 +323,29 @@ fn parse_query(input: &str) -> Query {
         q.fts = Some(s);
     }
     q
+}
+
+impl Filter {
+    /// For search by meaning: the plain words asked for, and a filter for the notes in scope.
+    /// `None` for an exact search (quotes, exclusions, titles only) or one without words.
+    pub fn for_meaning(&self) -> Option<(String, Filter)> {
+        let query = self.query.as_deref()?;
+        let (mut words, mut scope) = (Vec::new(), Vec::new());
+        if query.contains('"') {
+            return None;
+        }
+        for token in query.split_whitespace() {
+            if token.eq_ignore_ascii_case("@title") || (token.len() > 1 && token.starts_with('-')) {
+                return None;
+            }
+            if token.starts_with('#') || token.starts_with('@') { scope.push(token) } else { words.push(token) }
+        }
+        let words = words.join(" ");
+        if words.chars().filter(|c| c.is_alphanumeric()).count() < 3 {
+            return None;
+        }
+        Some((words, Filter { view: self.view.clone(), tag: self.tag.clone(), query: Some(scope.join(" ")), limit: Some(5000) }))
+    }
 }
 
 pub struct Store(Mutex<Connection>);
@@ -337,6 +399,19 @@ impl Store {
             "UPDATE notes SET title=?2, title_key=?3, snippet=?4, body=?5, locked=?6, has_todo=?7, has_images=?8, updated_at=?9 WHERE id=?1",
             params![id, title, title.to_lowercase(), snippet, stored_body, locked, !locked && meta.has_todo, !locked && meta.has_images, now_ms()],
         )?;
+        if !locked {
+            for name in crate::vault::references(stored_body) {
+                tx.execute(
+                    "INSERT OR IGNORE INTO records(kind, key, value, updated_at) VALUES(?1, ?2, '1', ?3)",
+                    params![crate::vault::HELD, format!("{id}/{name}"), now_ms()],
+                )?;
+            }
+        }
+        // The text changed, so search by meaning reads it again; a locked note keeps nothing.
+        tx.execute("DELETE FROM meaning_done WHERE note_id=?1", [id])?;
+        if locked {
+            tx.execute("DELETE FROM meaning WHERE note_id=?1", [id])?;
+        }
         tx.execute("DELETE FROM note_tags WHERE note_id=?1", [id])?;
         tx.execute("DELETE FROM note_links WHERE note_id=?1", [id])?;
         if !locked {
@@ -348,8 +423,8 @@ impl Store {
             }
         }
         tx.execute("DELETE FROM notes_fts WHERE rowid = (SELECT rowid FROM notes WHERE id=?1)", [id])?;
-        // Words recognised inside the note's images are searchable too (after a separator the tokenizer ignores).
-        let ocr = if locked || !meta.has_images { String::new() } else { Self::image_text(tx, stored_body)? };
+        // Text inside the note's images and PDFs is searchable too (after a separator the tokenizer ignores).
+        let ocr = if locked || !stored_body.contains("att:") { String::new() } else { Self::image_text(tx, stored_body)? };
         let indexed = if ocr.is_empty() { fts_body.to_string() } else { format!("{fts_body}{OCR_SEP}{ocr}") };
         tx.execute(
             "INSERT INTO notes_fts(rowid, title, body) VALUES((SELECT rowid FROM notes WHERE id=?1), ?2, ?3)",
@@ -378,7 +453,7 @@ impl Store {
             let hits: Vec<(String, String, i64, String)> =
                 stmt.query_map([format!("att:{name}")], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?;
             drop(stmt);
-            for (_id, body, rowid, title) in hits {
+            for (id, body, rowid, title) in hits {
                 // Keep the visible-text part of the existing index entry; swap only the image-text part.
                 let current: Option<String> = tx.query_row("SELECT body FROM notes_fts WHERE rowid=?1", [rowid], |r| r.get(0)).optional()?;
                 let base = current.as_deref().map(|c| c.split(OCR_SEP).next().unwrap_or("")).unwrap_or(&body);
@@ -386,6 +461,7 @@ impl Store {
                 let indexed = if ocr.is_empty() { base.to_string() } else { format!("{base}{OCR_SEP}{ocr}") };
                 tx.execute("DELETE FROM notes_fts WHERE rowid=?1", [rowid])?;
                 tx.execute("INSERT INTO notes_fts(rowid, title, body) VALUES(?1, ?2, ?3)", params![rowid, title, indexed])?;
+                tx.execute("DELETE FROM meaning_done WHERE note_id=?1", [&id])?;
             }
         }
         tx.commit()?;
@@ -406,6 +482,88 @@ impl Store {
         Ok(())
     }
 
+    pub fn kv_delete(&self, key: &str) -> Result<()> {
+        self.conn().execute("DELETE FROM kv WHERE key=?1", [key])?;
+        Ok(())
+    }
+    /// (key without the prefix, value) of every small value whose key starts with `prefix`.
+    pub fn kv_prefixed(&self, prefix: &str) -> Result<Vec<(String, String)>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT substr(key, length(?1) + 1), value FROM kv WHERE key LIKE ?2 ESCAPE '\\'")?;
+        let rows = stmt.query_map(params![prefix, format!("{}%", like_escape(prefix))], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // Records are small pieces of state that sync between Macs (flashcard progress, PDF marks).
+    // A removed record stays behind with no value, so the removal reaches the other Macs too.
+
+    /// (key, value) of the live records of one kind whose key starts with `prefix`.
+    pub fn records(&self, kind: &str, prefix: &str) -> Result<Vec<(String, String)>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT key, value FROM records WHERE kind=?1 AND value IS NOT NULL AND key LIKE ?2 ESCAPE '\\' ORDER BY key")?;
+        let rows = stmt.query_map(params![kind, format!("{}%", like_escape(prefix))], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn record_put(&self, kind: &str, key: &str, value: Option<&str>) -> Result<()> {
+        // Never stamp a change older than what it replaces, even if this Mac's clock is behind.
+        self.conn().execute(
+            "INSERT INTO records(kind, key, value, updated_at) VALUES(?1, ?2, ?3, ?4)
+             ON CONFLICT(kind, key) DO UPDATE SET value=?3, updated_at=MAX(?4, updated_at + 1)",
+            params![kind, key, value, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    /// (kind, key, value, updated_at) of everything, removals included, for sync.
+    pub(crate) fn records_all(&self) -> Result<Vec<(String, String, Option<String>, i64)>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT kind, key, value, updated_at FROM records ORDER BY kind, key")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Takes another Mac's record if it is newer than ours. Returns whether anything changed.
+    pub(crate) fn record_merge(&self, kind: &str, key: &str, value: Option<&str>, updated_at: i64) -> Result<bool> {
+        let n = self.conn().execute(
+            "INSERT INTO records(kind, key, value, updated_at) VALUES(?1, ?2, ?3, ?4)
+             ON CONFLICT(kind, key) DO UPDATE SET value=?3, updated_at=?4 WHERE ?4 > updated_at",
+            params![kind, key, value, updated_at],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// Whether an unlocked note, or an earlier version of one, still refers to this attachment.
+    pub fn attachment_in_use(&self, name: &str) -> Result<bool> {
+        let needle = format!("att:{name}");
+        Ok(self
+            .conn()
+            .prepare(
+                "SELECT 1 FROM notes WHERE locked = 0 AND instr(body, ?1) > 0
+                 UNION ALL SELECT 1 FROM versions v JOIN notes n ON n.id = v.note_id WHERE n.locked = 0 AND instr(v.body, ?1) > 0 LIMIT 1",
+            )?
+            .exists([needle])?)
+    }
+
+    pub fn locked_ids(&self) -> Result<Vec<String>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT id FROM notes WHERE locked = 1")?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn forget_attachment_text(&self, name: &str) -> Result<()> {
+        self.conn().execute("DELETE FROM attachment_text WHERE name=?1", [name])?;
+        Ok(())
+    }
+
+    /// Replaces the stored text of a locked note (used when its attachment names change).
+    pub fn reseal(&self, id: &str, body: &str, password: &str) -> Result<()> {
+        let enc = crypto::encrypt(body, password)?;
+        self.conn().execute("UPDATE notes SET body=?2, updated_at=?3 WHERE id=?1 AND locked=1", params![id, enc, now_ms()])?;
+        Ok(())
+    }
+
     /// Image files in `dir` that have not been read yet.
     pub fn pending_ocr(&self, dir: &Path) -> Result<Vec<String>> {
         let Ok(entries) = std::fs::read_dir(dir) else { return Ok(Vec::new()) };
@@ -414,7 +572,8 @@ impl Store {
         let mut out = Vec::new();
         for e in entries.flatten() {
             let Ok(name) = e.file_name().into_string() else { continue };
-            if !known.exists([&name])? {
+            let internal = name.starts_with('.') || name.ends_with(".enc") || name.ends_with(".deleted");
+            if !internal && !known.exists([&name])? {
                 out.push(name);
             }
         }
@@ -533,7 +692,8 @@ impl Store {
             (
                 SUMMARY_COLS.replace(
                     "n.snippet",
-                    "COALESCE(NULLIF(snippet(notes_fts, 1, char(1), char(2), '…', 14), ''), n.snippet)",
+                    // PDF pages are joined with a form feed, which would show as a box.
+                    &format!("CASE WHEN length(notes_fts.body) > {SNIPPET_LIMIT} THEN char(3) ELSE COALESCE(NULLIF(replace(snippet(notes_fts, 1, char(1), char(2), '…', 14), char(12), ' '), ''), n.snippet) END"),
                 ),
                 "notes_fts JOIN notes n ON n.rowid = notes_fts.rowid",
                 "n.pinned DESC, bm25(notes_fts, 10.0, 1.0)",
@@ -545,7 +705,16 @@ impl Store {
         let conn = self.conn();
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(params_from_iter(args), summary_from_row)?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        let mut found = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        for note in found.iter_mut().filter(|n| n.snippet == LONG_NOTE) {
+            let (own, text): (String, String) = conn.query_row(
+                "SELECT n.snippet, f.body FROM notes n JOIN notes_fts f ON f.rowid = n.rowid WHERE n.id = ?1",
+                [&note.id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            note.snippet = q.term.as_deref().and_then(|t| excerpt(&text, t)).unwrap_or(own);
+        }
+        Ok(found)
     }
 
     pub fn counts(&self) -> Result<Counts> {
@@ -600,15 +769,21 @@ impl Store {
         Self::purge(&self.conn(), "trashed = 1", [])
     }
 
+    #[cfg(test)]
     pub fn lock(&self, id: &str, password: &str) -> Result<()> {
+        self.lock_as(id, password, None)
+    }
+
+    /// Locks a note, storing `body` instead of the current text when given.
+    pub fn lock_as(&self, id: &str, password: &str, body: Option<&str>) -> Result<()> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
-        let (locked, body, title): (bool, String, String) =
+        let (locked, current, title): (bool, String, String) =
             tx.query_row("SELECT locked, body, title FROM notes WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
         if locked {
             return Err("note is already locked".into());
         }
-        let enc = crypto::encrypt(&body, password)?;
+        let enc = crypto::encrypt(body.unwrap_or(&current), password)?;
         let meta = Meta { title, ..Meta::default() };
         Self::write(&tx, id, &enc, "", &meta, true)?;
         tx.execute("DELETE FROM versions WHERE note_id=?1", [id])?;
@@ -626,11 +801,17 @@ impl Store {
     }
 
     /// Permanently removes the lock; `meta` is the frontend's parse of the decrypted text.
+    #[cfg(test)]
     pub fn remove_lock(&self, id: &str, password: &str, meta: &Meta) -> Result<()> {
         let plain = self.unlock(id, password)?;
+        self.remove_lock_as(id, &plain, meta)
+    }
+
+    /// Stores `plain` as the note's now unencrypted text. The caller has checked the password.
+    pub fn remove_lock_as(&self, id: &str, plain: &str, meta: &Meta) -> Result<()> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
-        Self::write(&tx, id, &plain, meta.fts_text(&plain), meta, false)?;
+        Self::write(&tx, id, plain, meta.fts_text(plain), meta, false)?;
         tx.commit()?;
         Ok(())
     }
@@ -718,6 +899,88 @@ impl Store {
             .collect::<rusqlite::Result<_>>()?;
         conn.execute("DELETE FROM kv WHERE key LIKE 'bio:%' AND substr(key, 5) NOT IN (SELECT id FROM notes WHERE locked = 1)", [])?;
         Ok(ids)
+    }
+
+    // Search by meaning (see meaning.rs). Its vectors are derived from the word-search index.
+
+    pub fn meaning_enabled(&self) -> Result<bool> {
+        Ok(self.kv_get("meaning:off")?.is_none())
+    }
+
+    /// Turning it off also throws the vectors away.
+    pub fn meaning_set_enabled(&self, on: bool) -> Result<()> {
+        if on {
+            return self.kv_delete("meaning:off");
+        }
+        self.kv_set("meaning:off", "1")?;
+        self.conn().execute_batch("DELETE FROM meaning; DELETE FROM meaning_done;")?;
+        Ok(())
+    }
+
+    /// Notes whose text has not been read since it last changed.
+    pub fn meaning_pending(&self) -> Result<Vec<String>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT id FROM notes WHERE locked = 0 AND trashed = 0 AND id NOT IN (SELECT note_id FROM meaning_done) ORDER BY updated_at DESC",
+        )?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn indexed_text(conn: &Connection, id: &str) -> Result<Option<(String, String)>> {
+        Ok(conn
+            .query_row(
+                "SELECT f.title, f.body FROM notes n JOIN notes_fts f ON f.rowid = n.rowid WHERE n.id = ?1 AND n.locked = 0 AND n.trashed = 0",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+    }
+
+    /// (title, searchable text) of a note that may be read: not locked, not trashed.
+    pub fn meaning_source(&self, id: &str) -> Result<Option<(String, String)>> {
+        Self::indexed_text(&self.conn(), id)
+    }
+
+    /// (passage hash, vector) as stored for a note.
+    pub fn meaning_rows(&self, id: &str) -> Result<Vec<(i64, Vec<u8>)>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT hash, vector FROM meaning WHERE note_id=?1 ORDER BY seq")?;
+        let rows = stmt.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Stores a note's vectors. If the note changed while they were made they are kept for reuse and the
+    /// note still waits to be read; if it was locked or trashed meanwhile, nothing is stored.
+    pub fn meaning_save(&self, id: &str, source: &(String, String), rows: &[(i64, Vec<u8>)]) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let on: bool = !tx.prepare("SELECT 1 FROM kv WHERE key='meaning:off'")?.exists([])?;
+        let Some(current) = Self::indexed_text(&tx, id)? else { return Ok(()) };
+        if !on {
+            return Ok(());
+        }
+        tx.execute("DELETE FROM meaning WHERE note_id=?1", [id])?;
+        for (seq, (hash, vector)) in rows.iter().enumerate() {
+            tx.execute("INSERT INTO meaning(note_id, seq, hash, vector) VALUES(?1, ?2, ?3, ?4)", params![id, seq as i64, hash, vector])?;
+        }
+        if current == *source {
+            tx.execute("INSERT OR REPLACE INTO meaning_done(note_id) VALUES(?1)", [id])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Calls `each` with (note id, passage number, vector) for everything read so far.
+    pub fn meaning_each(&self, mut each: impl FnMut(&str, usize, &[u8])) -> Result<()> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT note_id, seq, vector FROM meaning")?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            let (id, seq): (String, i64) = (r.get(0)?, r.get(1)?);
+            each(&id, seq as usize, r.get_ref(2)?.as_blob().map_err(|e| e.to_string())?);
+        }
+        Ok(())
     }
 
     pub fn backup(&self, dest: &Path) -> Result<()> {
@@ -814,6 +1077,34 @@ mod tests {
         assert_eq!(s.attachment_text("a.png").unwrap().as_deref(), Some(""), "read, no words");
         s.set_attachment_text("a.png", "hello").unwrap();
         assert_eq!(s.attachment_text("a.png").unwrap().as_deref(), Some("hello"));
+    }
+
+    #[test]
+    fn pdf_text_is_searchable_without_pictures_in_the_note() {
+        let s = Store::open_memory().unwrap();
+        let mut m = meta("Lecture", &[], &[]);
+        m.plain = "Lecture\n".into();
+        assert!(!m.has_images);
+        s.create("Lecture\n![L](att:x.pdf#pages=2&view=side)", &m).unwrap();
+        // Pages are stored joined by form feeds, as the background reader writes them.
+        s.set_attachment_text("x.pdf", "first page\x0cquokka theorem").unwrap();
+        let hits = s.list(&filter("notes", None, Some("quokka"))).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert!(!hits[0].snippet.contains('\x0c'), "no page break glyph in the list");
+    }
+
+    #[test]
+    fn a_very_long_note_is_searched_quickly_and_still_shows_the_match() {
+        let s = Store::open_memory().unwrap();
+        s.create("Book\n![](att:b.pdf)", &meta("Book", &[], &[])).unwrap();
+        let pages = format!("{}\u{c}the Quokka theorem{}", "on one occasion nonquokka ".repeat(40_000), " and so on".repeat(40_000));
+        s.set_attachment_text("b.pdf", &pages).unwrap();
+        let started = std::time::Instant::now();
+        let hit = |q| s.list(&filter("notes", None, Some(q))).unwrap().remove(0).snippet;
+        assert!(hit("o").contains("\u{1}"), "a single letter matches a hundred thousand times");
+        let found = hit("quokka");
+        assert!(found.contains("\u{1}Quokka\u{2} theorem") && !found.contains('\u{c}'), "{found:?}");
+        assert!(started.elapsed().as_secs() < 5, "took {:?}", started.elapsed());
     }
 
     #[test]

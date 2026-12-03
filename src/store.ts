@@ -1,12 +1,33 @@
 import { create } from "zustand";
 import { api, type Counts, type Summary, type TagPair, type ViewKind } from "./lib/api";
 import { analyze } from "./lib/parse";
+import { forgetSealedPdfs } from "./lib/pdf";
+import { isCardTag } from "./lib/cards";
+import { loadDeck, queue } from "./lib/review";
+import { dailyLimits } from "./lib/settings";
+
+/** A PDF open for reading and annotating. */
+export interface PdfPane {
+  name: string;
+  title: string;
+  /** Page to show, or null to start at the first (or the first match of the search). */
+  page: number | null;
+  /** The note it was opened from; quotes and pages are inserted there. */
+  noteId: string;
+  /** Prefer the first page matching the current note search over `page`. */
+  search?: boolean;
+  /** Changes to make an already open viewer jump again. */
+  jump: number;
+}
 
 export interface Pane {
   id: string;
   noteId: string | null;
+  pdf?: PdfPane;
   /** Relative size along the split axis (default 1). Dragging a divider changes it; split/close reset it. */
   weight?: number;
+  /** The note was opened for the user (a search result), so it waits for a click before taking the keyboard. */
+  quiet?: boolean;
 }
 export type SplitDir = "columns" | "rows";
 export const MAX_PANES = 4;
@@ -16,7 +37,9 @@ export type Modal =
   | { type: "quickopen"; split: boolean }
   | { type: "setLock"; noteId: string }
   | { type: "templates"; noteId: string }
-  | { type: "crop"; name: string; onDone: (newName: string, scale: number) => void }
+  | { type: "noteTemplates" }
+  | { type: "review"; noteId?: string }
+  | { type: "crop"; name: string; noteId: string; onDone: (newName: string, scale: number) => void }
   | { type: "prompt"; title: string; label: string; initial: string; confirm: string; onSubmit: (value: string) => void }
   | null;
 
@@ -29,6 +52,8 @@ interface App {
   listLimit: number;
   counts: Counts;
   tagPairs: TagPair[];
+  /** Flashcards to study now, or null if no note makes any. */
+  reviewDue: number | null;
   panes: Pane[];
   activePane: string;
   splitDir: SplitDir;
@@ -47,7 +72,9 @@ interface App {
   loadMore: () => void;
   setView: (view: ViewKind, tag?: string) => void;
   setQuery: (q: string) => void;
-  openNote: (id: string, opts?: { split?: boolean }) => void;
+  /** `quiet`: opened for the user rather than by them, so it must not take the keyboard from a text field. */
+  openNote: (id: string, opts?: { split?: boolean; quiet?: boolean }) => void;
+  openPdf: (pdf: Omit<PdfPane, "jump">) => void;
   newNote: (opts?: { split?: boolean; body?: string }) => Promise<void>;
   splitPane: () => void;
   closePane: (id?: string) => void;
@@ -102,13 +129,17 @@ const LAYOUT_KEY = "cub-layout";
 function loadLayout(): Pick<App, "panes" | "activePane" | "splitDir"> {
   try {
     const raw = JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? "null");
-    if (raw?.panes?.length) return raw;
+    // A locked note's PDF cannot be read again until the note is unlocked, so it is not reopened.
+    if (raw?.panes?.length) return { ...raw, panes: raw.panes.map(({ quiet: _q, ...p }: Pane) => (p.pdf?.name.endsWith(".enc") ? { ...p, pdf: undefined } : p)) };
   } catch {
     /* fall through */
   }
   const id = uid();
   return { panes: [{ id, noteId: null }], activePane: id, splitDir: "columns" };
 }
+
+/** Called whenever notes may have changed; views that show another note's text check it again. */
+export const onRefresh = new Set<() => void>();
 
 let refreshSeq = 0;
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
@@ -122,6 +153,7 @@ export const useApp = create<App>((set, get) => ({
   listLimit: PAGE_SIZE,
   counts: { notes: 0, todo: 0, untagged: 0, archive: 0, trash: 0, locked: 0 },
   tagPairs: [],
+  reviewDue: null,
   ...loadLayout(),
   focus: false,
   sidebarOpen: true,
@@ -133,6 +165,7 @@ export const useApp = create<App>((set, get) => ({
   toast: null,
 
   refresh: async () => {
+    for (const tell of onRefresh) tell();
     const seq = ++refreshSeq;
     const { view, tag, query, listLimit } = get();
     const [notes, counts, tagPairs] = await Promise.all([api.list({ view, tag, query, limit: listLimit }), api.counts(), api.tagPairs()]);
@@ -146,6 +179,7 @@ export const useApp = create<App>((set, get) => ({
     const nextPairs = keepIfEqual(cur.tagPairs, tagPairs);
     if (nextPairs !== cur.tagPairs) patch.tagPairs = nextPairs;
     if (Object.keys(patch).length) set(patch);
+    refreshDue();
   },
 
   loadMore: () => {
@@ -171,19 +205,34 @@ export const useApp = create<App>((set, get) => ({
     set({ query, listLimit: PAGE_SIZE });
     void get()
       .refresh()
-      .then(() => selectFirstIfNeeded());
+      .then(() => selectFirstIfNeeded(true));
   },
 
   openNote: (id, opts) => {
     const { panes, activePane } = get();
+    const quiet = opts?.quiet;
     const existing = panes.find((p) => p.noteId === id);
-    if (existing) return set({ activePane: existing.id });
+    if (existing) return set({ activePane: existing.id, panes: !quiet && existing.quiet ? panes.map((p) => (p === existing ? { ...p, quiet: false } : p)) : panes });
     if (opts?.split && panes.length < MAX_PANES) {
-      const pane = { id: uid(), noteId: id };
+      const pane = { id: uid(), noteId: id, quiet };
       const at = panes.findIndex((p) => p.id === activePane) + 1;
       return set({ panes: equalSizes([...panes.slice(0, at), pane, ...panes.slice(at)]), activePane: pane.id });
     }
-    set({ panes: panes.map((p) => (p.id === activePane ? { ...p, noteId: id } : p)) });
+    set({ panes: panes.map((p) => (p.id === activePane ? { ...p, noteId: id, pdf: undefined, quiet } : p)) });
+  },
+
+  openPdf: (pdf) => {
+    const { panes, activePane } = get();
+    const open = panes.find((p) => p.pdf?.name === pdf.name);
+    if (open) return set({ activePane: open.id, panes: panes.map((p) => (p === open ? { ...p, pdf: { ...pdf, jump: open.pdf!.jump + 1 } } : p)) });
+    if (panes.length < MAX_PANES) {
+      const pane: Pane = { id: uid(), noteId: null, pdf: { ...pdf, jump: 0 } };
+      const at = panes.findIndex((p) => p.id === activePane) + 1;
+      return set({ panes: equalSizes([...panes.slice(0, at), pane, ...panes.slice(at)]), activePane: pane.id });
+    }
+    // No room: take a pane other than the one being read from.
+    const other = panes.find((p) => p.id !== activePane)!;
+    set({ activePane: other.id, panes: panes.map((p) => (p === other ? { ...p, noteId: null, pdf: { ...pdf, jump: 0 } } : p)) });
   },
 
   newNote: async (opts) => {
@@ -205,7 +254,7 @@ export const useApp = create<App>((set, get) => ({
   closePane: (id) => {
     const { panes, activePane } = get();
     const target = id ?? activePane;
-    if (panes.length === 1) return set({ panes: [{ ...panes[0], noteId: null }] });
+    if (panes.length === 1) return set({ panes: [{ ...panes[0], noteId: null, pdf: undefined }] });
     const idx = panes.findIndex((p) => p.id === target);
     const next = equalSizes(panes.filter((p) => p.id !== target));
     set({ panes: next, activePane: target === activePane ? next[Math.max(0, idx - 1)].id : activePane });
@@ -253,13 +302,19 @@ export const useApp = create<App>((set, get) => ({
 
   bumpReload: (id) => set((s) => ({ reloadTokens: { ...s.reloadTokens, [id]: (s.reloadTokens[id] ?? 0) + 1 } })),
 
-  setPassword: (id, pw) =>
-    set((s) => {
+  setPassword: (id, pw) => {
+    if (pw === null) {
+      void api.forgetNote(id);
+      forgetSealedPdfs();
+      set((s) => ({ panes: s.panes.map((p) => (p.pdf?.noteId === id && p.pdf.name.endsWith(".enc") ? { ...p, pdf: undefined } : p)) }));
+    }
+    return set((s) => {
       const passwords = { ...s.passwords };
       if (pw === null) delete passwords[id];
       else passwords[id] = pw;
       return { passwords };
-    }),
+    });
+  },
 
   setFocus: (on) => set({ focus: on }),
   set: (patch) => set(patch),
@@ -271,16 +326,40 @@ export const useApp = create<App>((set, get) => ({
   },
 }));
 
+let dueTimer: ReturnType<typeof setTimeout> | undefined;
+/** Recounts due flashcards, a moment after the last change. Costs nothing without a #flashcards note. */
+function refreshDue() {
+  clearTimeout(dueTimer);
+  if (!useApp.getState().tagPairs.some((p) => isCardTag(p.tag))) return useApp.setState({ reviewDue: null });
+  dueTimer = setTimeout(async () => {
+    try {
+      const deck = await loadDeck();
+      useApp.setState({ reviewDue: deck.cards.length ? queue(deck, dailyLimits()).length : null });
+    } catch {
+      /* the count is only a hint */
+    }
+  }, 800);
+}
+
+/** Closes PDF viewers opened from a note: locking renames its files, so they would show and annotate the old ones. */
+export function closePdfs(noteId: string) {
+  const s = useApp.getState();
+  if (s.panes.some((p) => p.pdf?.noteId === noteId)) s.set({ panes: s.panes.map((p) => (p.pdf?.noteId === noteId ? { ...p, pdf: undefined } : p)) });
+}
+
 function clearFromPanes(id: string) {
+  closePdfs(id);
   const s = useApp.getState();
   s.set({ panes: s.panes.map((p) => (p.noteId === id ? { ...p, noteId: null } : p)) });
 }
 
-export function selectFirstIfNeeded() {
+export function selectFirstIfNeeded(quiet = false) {
   const { notes, panes, activePane, openNote } = useApp.getState();
-  const current = panes.find((p) => p.id === activePane)?.noteId;
+  const pane = panes.find((p) => p.id === activePane);
+  if (pane?.pdf) return; // a search must not replace the PDF being read
+  const current = pane?.noteId;
   if (current && notes.some((n) => n.id === current)) return;
-  if (notes[0]) openNote(notes[0].id);
+  if (notes[0]) openNote(notes[0].id, { quiet });
 }
 
 useApp.subscribe((s, prev) => {

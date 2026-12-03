@@ -5,17 +5,26 @@ import { languages } from "@codemirror/language-data";
 import { Compartment, EditorState, Prec } from "@codemirror/state";
 import { EditorView, drawSelection, keymap } from "@codemirror/view";
 import { useEffect, useRef, useState } from "react";
+import { typingElsewhere } from "../lib/focus";
 import { api } from "../lib/api";
+import { linkTargets, resolveLink } from "../lib/embeds";
 import { analyze, isBlank } from "../lib/parse";
 import { useSettings } from "../lib/settings";
 import { useApp } from "../store";
 import { dropImage, overImage } from "./imageActions";
+import { pdfMarkdown } from "../lib/pdfAttach";
+import { savePdf } from "../lib/api";
 import { blockAtCursor, exitEmptyQuote, formatCommands, formattingKeymap, insertTemplateBlock } from "./commands";
 import { completions } from "./complete";
+import { embedWidgets } from "./embedWidgets";
 import { focusDim, typewriter } from "./focus";
+import { folding, restoreFolds } from "./folding";
 import { latexWidgets } from "./latexWidgets";
+import { noteIdOf } from "./noteId";
 import { hideSyntax, interactions, livePreview } from "./livePreview";
+import { plotWidgets } from "./plotWidgets";
 import { posHighlight } from "./pos";
+import { tableWidgets } from "./tableWidget";
 import { registerEditor, useLiveText } from "./registry";
 import { LockScreen } from "../components/LockScreen";
 
@@ -42,20 +51,42 @@ function fileToBase64(file: File): Promise<string> {
   });
 }
 
-async function insertImages(view: EditorView, files: File[], pos: number) {
+const isPdfFile = (f: File) => f.type === "application/pdf" || /\.pdf$/i.test(f.name);
+const attachable = (list: FileList | undefined) => [...(list ?? [])].filter((f) => f.type.startsWith("image/") || isPdfFile(f));
+
+async function insertFiles(view: EditorView, files: File[], pos: number) {
+  const noteId = view.state.facet(noteIdOf);
   const parts: string[] = [];
-  for (const f of files) {
-    const ext = f.type.split("/")[1]?.replace("svg+xml", "svg") ?? "png";
-    parts.push(`![](att:${await api.saveAttachment(await fileToBase64(f), ext)})`);
+  try {
+    for (const f of files) {
+      if (isPdfFile(f)) parts.push(pdfMarkdown(f.name, await savePdf(new Uint8Array(await f.arrayBuffer()), noteId)));
+      else {
+        const ext = f.type.split("/")[1]?.replace("svg+xml", "svg") ?? "png";
+        parts.push(`![](att:${await api.saveAttachment(await fileToBase64(f), ext, noteId)})`);
+      }
+    }
+  } catch (e) {
+    useApp.getState().notify("Could not attach the file: " + e);
   }
+  if (!parts.length) return;
   const insert = parts.join("\n") + "\n";
   view.dispatch({ changes: { from: pos, insert }, selection: { anchor: pos + insert.length }, userEvent: "input.paste" });
+}
+
+function insertParagraph(view: EditorView, markdown: string) {
+  const { doc } = view.state;
+  const line = doc.lineAt(view.state.selection.main.head);
+  const empty = !line.text.trim();
+  const above = !empty || (line.number > 1 && doc.line(line.number - 1).text.trim()) ? "\n" : "";
+  const insert = (empty ? above : "\n" + above) + markdown + "\n";
+  const from = empty ? line.from : line.to;
+  view.dispatch({ changes: { from, to: line.to, insert }, selection: { anchor: from + insert.length }, userEvent: "input", scrollIntoView: true });
 }
 
 const spellAttrs = (on: boolean) =>
   EditorView.contentAttributes.of({ spellcheck: String(on), autocorrect: on ? "on" : "off", autocapitalize: on ? "sentences" : "off" });
 
-export function Editor({ noteId, active }: { noteId: string; active: boolean }) {
+export function Editor({ noteId, active, quiet }: { noteId: string; active: boolean; quiet?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const [load, setLoad] = useState<Load>({ status: "loading" });
@@ -125,12 +156,17 @@ export function Editor({ noteId, active }: { noteId: string; active: boolean }) 
       state: EditorState.create({
         doc: initial.body,
         extensions: [
+          noteIdOf.of(noteId),
           history(),
           drawSelection(),
           EditorView.lineWrapping,
           markdown({ base: markdownLanguage, codeLanguages: languages }),
           livePreview,
           latexWidgets,
+          tableWidgets,
+          embedWidgets,
+          plotWidgets,
+          folding(noteId),
           hideC.of(hideSyntax.of(s.hideSyntax)),
           spellC.of(spellAttrs(s.spellcheck)),
           focusC.of([]),
@@ -139,12 +175,15 @@ export function Editor({ noteId, active }: { noteId: string; active: boolean }) 
           search({ top: true }),
           completions(() => [...new Set(app().tagPairs.map((p) => p.tag))].sort()),
           interactions({
-            openLink: async (title, split) => {
-              const id = await api.findByTitle(title);
-              if (id) return app().openNote(id, { split });
-              await app().newNote({ split, body: `${title}\n\n` });
+            openLink: async (value, split) => {
+              const found = await resolveLink(value, api.findByTitle);
+              if (found) return app().openNote(found.id, { split });
+              // `Note#Heading` with no such note makes "Note".
+              const wanted = linkTargets(value);
+              await app().newNote({ split, body: `${wanted[wanted.length - 1].title}\n\n` });
             },
             openTag: (tag) => app().setView("tag", tag),
+            noteId,
           }),
           Prec.highest(keymap.of([{ key: "Enter", run: exitEmptyQuote }])),
           keymap.of([
@@ -159,17 +198,17 @@ export function Editor({ noteId, active }: { noteId: string; active: boolean }) 
           EditorView.domEventHandlers({
             blur: () => void save(),
             paste(e, v) {
-              const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
+              const files = attachable(e.clipboardData?.files);
               if (!files.length) return false;
               e.preventDefault();
-              void insertImages(v, files, v.state.selection.main.head);
+              void insertFiles(v, files, v.state.selection.main.head);
               return true;
             },
             drop(e, v) {
-              const files = [...(e.dataTransfer?.files ?? [])].filter((f) => f.type.startsWith("image/"));
+              const files = attachable(e.dataTransfer?.files);
               if (!files.length) return false;
               e.preventDefault();
-              void insertImages(v, files, v.posAtCoords({ x: e.clientX, y: e.clientY }) ?? v.state.selection.main.head);
+              void insertFiles(v, files, v.posAtCoords({ x: e.clientX, y: e.clientY }) ?? v.state.selection.main.head);
               return true;
             },
           }),
@@ -187,6 +226,7 @@ export function Editor({ noteId, active }: { noteId: string; active: boolean }) 
       }),
     });
     viewRef.current = view;
+    restoreFolds(view, noteId);
     // Dragged images are handled before the editor sees the event: CodeMirror ignores events that start inside a widget,
     // which is exactly where a drop onto another picture lands.
     view.dom.addEventListener("dragover", (e) => overImage(e) && e.stopPropagation(), true);
@@ -205,6 +245,7 @@ export function Editor({ noteId, active }: { noteId: string; active: boolean }) 
         return insertTemplateBlock(view, info, body);
       },
       blockAtCursor: () => blockAtCursor(view),
+      insert: (markdown) => insertParagraph(view, markdown),
       jump: (line) => {
         const l = view.state.doc.line(Math.min(Math.max(1, line), view.state.doc.lines));
         view.dispatch({ selection: { anchor: l.from }, effects: EditorView.scrollIntoView(l.from, { y: "start", yMargin: 60 }) });
@@ -223,7 +264,8 @@ export function Editor({ noteId, active }: { noteId: string; active: boolean }) 
       // Leaving a note: drop its session password; discard it if it was never written to.
       void chain.then(() => {
         const st = app();
-        if (st.panes.some((p) => p.noteId === noteId)) return;
+        // A PDF viewer opened from the note still needs it unlocked.
+        if (st.panes.some((p) => p.noteId === noteId || p.pdf?.noteId === noteId)) return;
         if (locked) st.setPassword(noteId, null);
         else if (isBlank(finalText)) api.remove(noteId).then(() => st.refreshSoon());
       });
@@ -235,7 +277,7 @@ export function Editor({ noteId, active }: { noteId: string; active: boolean }) 
     const v = viewRef.current;
     if (!v) return;
     v.dispatch({ effects: [hideC.reconfigure(hideSyntax.of(settings.hideSyntax)), spellC.reconfigure(spellAttrs(settings.spellcheck))] });
-  }, [ready, settings.hideSyntax, settings.spellcheck]);
+  }, [ready, settings.hideSyntax, settings.spellcheck, settings.calcDigits, settings.calcScientific]);
 
   useEffect(() => {
     const v = viewRef.current;
@@ -262,14 +304,16 @@ export function Editor({ noteId, active }: { noteId: string; active: boolean }) 
   }, [ready, settings.syntaxHighlight]);
 
   useEffect(() => {
-    if (ready && active) viewRef.current?.focus();
-  }, [ready, active, focus]);
+    // A search result that opens by itself must not catch the rest of what is being typed.
+    if (ready && active && !(quiet && typingElsewhere())) viewRef.current?.focus();
+  }, [ready, active, focus, quiet]);
 
   if (load.status === "locked") {
     return (
       <LockScreen
         noteId={noteId}
         title={load.title}
+        quiet={quiet}
         onUnlock={async (pw) => {
           const body = await api.unlock(noteId, pw);
           useApp.getState().setPassword(noteId, pw);

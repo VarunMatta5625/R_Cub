@@ -1,14 +1,15 @@
 import { useState } from "react";
 import { flushNote } from "../editor/registry";
 import { api } from "../lib/api";
-import { useApp } from "../store";
+import { useApp, closePdfs } from "../store";
+import { Overlay } from "./Overlay";
 
 const close = () => useApp.getState().set({ modal: null });
 
 export function PromptDialog({ title, label, initial, confirm, onSubmit }: { title: string; label: string; initial: string; confirm: string; onSubmit: (v: string) => void }) {
   const [v, setV] = useState(initial);
   return (
-    <div className="overlay" onMouseDown={close}>
+    <Overlay onClose={close}>
       <form
         className="dialog small"
         onMouseDown={(e) => e.stopPropagation()}
@@ -29,7 +30,7 @@ export function PromptDialog({ title, label, initial, confirm, onSubmit }: { tit
           </button>
         </div>
       </form>
-    </div>
+    </Overlay>
   );
 }
 
@@ -39,7 +40,7 @@ export function SetLockDialog({ noteId }: { noteId: string }) {
   const [err, setErr] = useState("");
   const ok = a.length >= 4 && a === b;
   return (
-    <div className="overlay" onMouseDown={close}>
+    <Overlay onClose={close}>
       <form
         className="dialog small"
         onMouseDown={(e) => e.stopPropagation()}
@@ -49,6 +50,7 @@ export function SetLockDialog({ noteId }: { noteId: string }) {
           try {
             const app = useApp.getState();
             await flushNote(noteId);
+            closePdfs(noteId);
             await api.lock(noteId, a);
             app.bumpReload(noteId);
             close();
@@ -74,6 +76,6 @@ export function SetLockDialog({ noteId }: { noteId: string }) {
           </button>
         </div>
       </form>
-    </div>
+    </Overlay>
   );
 }

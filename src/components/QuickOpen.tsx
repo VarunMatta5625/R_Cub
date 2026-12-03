@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, type Summary } from "../lib/api";
 import { relTime } from "../lib/format";
 import { useApp } from "../store";
+import { Overlay } from "./Overlay";
 
 export function QuickOpen({ split }: { split: boolean }) {
   const [q, setQ] = useState("");
@@ -37,7 +38,7 @@ export function QuickOpen({ split }: { split: boolean }) {
   };
 
   return (
-    <div className="overlay" onMouseDown={close}>
+    <Overlay onClose={close}>
       <div className="dialog quick" onMouseDown={(e) => e.stopPropagation()}>
         <input
           autoFocus
@@ -65,6 +66,6 @@ export function QuickOpen({ split }: { split: boolean }) {
         </div>
         <div className="quick-hint">↵ open · ⌘↵ open in split · esc close</div>
       </div>
-    </div>
+    </Overlay>
   );
 }

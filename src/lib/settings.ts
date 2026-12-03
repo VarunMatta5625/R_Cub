@@ -38,6 +38,11 @@ export interface Settings {
   typewriter: boolean;
   syntaxHighlight: boolean;
   focusFont: FontId | "same";
+  /** Significant figures shown by calculator blocks, and whether to always use powers of ten. */
+  calcDigits: number;
+  calcScientific: boolean;
+  newCardsPerDay: number;
+  reviewsPerDay: number;
   sidebarWidth: number;
   listWidth: number;
 }
@@ -58,6 +63,10 @@ export const useSettings = create<Settings & { set: (patch: Partial<Settings>) =
       typewriter: true,
       syntaxHighlight: false,
       focusFont: "duo",
+      calcDigits: 4,
+      calcScientific: false,
+      newCardsPerDay: 20,
+      reviewsPerDay: 200,
       sidebarWidth: 232,
       listWidth: 310,
       set: (patch) => set(patch),
@@ -65,6 +74,10 @@ export const useSettings = create<Settings & { set: (patch: Partial<Settings>) =
     { name: "cub-settings" },
   ),
 );
+
+export const calcOptions = () => ({ digits: useSettings.getState().calcDigits, scientific: useSettings.getState().calcScientific });
+
+export const dailyLimits = () => ({ fresh: useSettings.getState().newCardsPerDay, reviews: useSettings.getState().reviewsPerDay });
 
 export function resolveTheme(s: Settings, systemDark: boolean): ThemeId {
   const dark = s.appearance === "auto" ? systemDark : s.appearance === "dark";

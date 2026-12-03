@@ -7,6 +7,8 @@ interface Handle {
   getText: () => string;
   flush: () => Promise<void>;
   jump: (line: number) => void;
+  /** Adds markdown as a paragraph of its own, after the line the cursor is on. */
+  insert: (markdown: string) => void;
   /** Focus the editor and run a formatting command; false if it did not apply. */
   exec: (id: FormatId) => boolean;
   /** Inserts a LaTeX block at the cursor. */
@@ -34,6 +36,12 @@ export const flushAll = () => Promise.all([...editors.values()].map((h) => h.flu
 export const execFormat = (noteId: string, id: FormatId) => editors.get(noteId)?.exec(id) ?? false;
 export const insertBlock = (noteId: string, info: string, body: string) => editors.get(noteId)?.insertBlock(info, body) ?? false;
 export const blockAtCursor = (noteId: string) => editors.get(noteId)?.blockAtCursor() ?? null;
+/** False when the note is not open in an editor. */
+export const insertInto = (noteId: string, markdown: string) => {
+  const h = editors.get(noteId);
+  h?.insert(markdown);
+  return !!h;
+};
 export const jumpTo = (noteId: string, line: number) => editors.get(noteId)?.jump(line);
 
 /** Debounced live text per open note, for stats/outline in the inspector. */

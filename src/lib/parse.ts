@@ -20,6 +20,7 @@ export interface Token {
   value: string;
 }
 
+import { linkTargets } from "./embeds";
 import { maskLatex, splitAlt, stripFormats } from "./ext";
 
 const FENCE = /^\s{0,3}(```|~~~)/;
@@ -90,6 +91,11 @@ function stripInline(s: string): string {
     .replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, a, b) => b ?? a)
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/\\(?:eqref|ref)\{[^{}]*\}/g, "(ref)")
+    .replace(/^\^ /, "")
+    .replace(/\[\^[^\]\s]+\]:?/g, "")
+    .replace(/\s*\\label\{[^{}]*\}/g, "")
+    .replace(/^(\s*>\s*)\[![\w-]+\][+-]?\s*/, "$1")
     .replace(/^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+\[[ xX]\]\s+|[-*+]\s+|\d+[.)]\s+)/, "")
     .replace(/[*_~`]+/g, "")
     .replace(/\s+/g, " ")
@@ -110,7 +116,8 @@ export function analyze(original: string): Meta {
   const body = maskLatex(original, true);
   const tokens = scan(original);
   const tags = [...new Set(tokens.filter((t) => t.kind === "tag").map((t) => t.value))];
-  const links = [...new Set(tokens.filter((t) => t.kind === "link").map((t) => t.value))];
+  // `[[Note#Heading]]` counts as a link to "Note" too.
+  const links = [...new Set(tokens.filter((t) => t.kind === "link").flatMap((t) => linkTargets(t.value).map((l) => l.title)))];
 
   const lines = body.split("\n");
   let hasTodo = false;

@@ -82,6 +82,13 @@ describe("scanFormats", () => {
     expect(f("$<:x:>$")).toEqual([]);
     expect(f("\x60\x60\x60\n<:x:>\n\x60\x60\x60")).toEqual([]);
   });
+  it("wraps math and code, at either edge or both", () => {
+    expect(f("<?$E=mc^2$?>").map((s) => s.t)).toEqual(["$E=mc^2$"]);
+    expect(f("<?root is $x$?>").map((s) => s.t)).toEqual(["root is $x$"]);
+    expect(f("<:$x$ is the root:><b>").map((s) => s.t)).toEqual(["$x$ is the root"]);
+    expect(f("<?$a$ and $b$?>")).toHaveLength(1);
+    expect(f("<=\x60ctrl\x60=>").map((s) => s.t)).toEqual(["\x60ctrl\x60"]);
+  });
   it("needs a body without edge spaces", () => {
     expect(f("<: x :>")).toEqual([]);
     expect(f("<::>")).toEqual([]);

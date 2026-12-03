@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, attachmentUrl } from "../lib/api";
 import { useApp } from "../store";
+import { Overlay } from "./Overlay";
 
 interface Box {
   x: number;
@@ -13,8 +14,8 @@ type Drag = { kind: "new" | "move" | "nw" | "ne" | "sw" | "se"; x0: number; y0: 
 const MIN = 12;
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
-/** Cuts a picture down to the part you drag over. The result is saved as a new attachment; the original stays. */
-export function CropDialog({ name, onDone }: { name: string; onDone: (newName: string, scale: number) => void }) {
+/** Cuts a picture down to the part you drag over. The result is saved as a new attachment; the original stays until the note is locked. */
+export function CropDialog({ name, noteId, onDone }: { name: string; noteId: string; onDone: (newName: string, scale: number) => void }) {
   const img = useRef<HTMLImageElement>(null);
   const drag = useRef<Drag | null>(null);
   const [box, setBox] = useState<Box | null>(null);
@@ -65,7 +66,7 @@ export function CropDialog({ name, onDone }: { name: string; onDone: (newName: s
       canvas.height = Math.round(box.h * k);
       canvas.getContext("2d")!.drawImage(el, box.x * k, box.y * k, box.w * k, box.h * k, 0, 0, canvas.width, canvas.height);
       const b64 = canvas.toDataURL("image/png").split(",")[1];
-      const saved = await api.saveAttachment(b64, "png");
+      const saved = await api.saveAttachment(b64, "png", noteId);
       close();
       onDone(saved, box.w / shown);
     } catch (e) {
@@ -84,7 +85,7 @@ export function CropDialog({ name, onDone }: { name: string; onDone: (newName: s
   });
 
   return (
-    <div className="overlay crop-overlay" onMouseDown={close}>
+    <Overlay className="crop-overlay" onClose={close}>
       <div className="dialog crop" onMouseDown={(e) => e.stopPropagation()}>
         <h3>Crop image</h3>
         <div className="crop-stage" onPointerDown={begin("new")} onPointerMove={move} onPointerUp={end} onPointerCancel={end}>
@@ -111,6 +112,6 @@ export function CropDialog({ name, onDone }: { name: string; onDone: (newName: s
           </button>
         </div>
       </div>
-    </div>
+    </Overlay>
   );
 }
