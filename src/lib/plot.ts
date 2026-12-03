@@ -3,7 +3,7 @@
 //   A = slider(0, 5, 1)        min, max, start, step (start and step may be left out)
 //   y = A * sin(x)             a curve: anything that depends on the horizontal variable
 //   x: -10 .. 10               the horizontal variable and its range
-//   y: -6 .. 6                 optional vertical range
+//   y: -6 .. 6                 optional vertical range; a unit here is the one the axis is shown in
 //
 // Expressions are read by the calculator, with the same units, constants and checks, and may use
 // names from calculator blocks above. Units are checked once with the units attached; the thousands
@@ -123,6 +123,7 @@ export function buildPlot(src: string, vars: ReadonlyMap<string, unknown> = new 
   const lines = src.split("\n").map((text, i) => ({ line: i + 1, text: text.replace(/(^|\s)#.*$/, "").trim() }));
   const axis = { name: "x", min: -10, max: 10, unit: "" };
   let yRange: [number, number] | null = null;
+  let yWritten = { line: 0, unit: "" };
   const labels = { x: "", y: "" };
   const sliders: Slider[] = [];
   const written: { line: number; name: string; body: string }[] = [];
@@ -135,8 +136,10 @@ export function buildPlot(src: string, vars: ReadonlyMap<string, unknown> = new 
       else if ((m = RANGE.exec(text))) {
         const { values, unit } = numbers([m[2], m[3]]);
         if (!(values[1] > values[0])) throw new Error("A range runs from a smaller to a larger number");
-        if (m[1] === "y") yRange = [values[0], values[1]];
-        else {
+        if (m[1] === "y") {
+          yRange = [values[0], values[1]];
+          yWritten = { line, unit };
+        } else {
           if (axisSet) throw new Error("Only one horizontal range");
           axisSet = true;
           Object.assign(axis, { name: m[1], min: values[0], max: values[1], unit });
@@ -233,6 +236,18 @@ export function buildPlot(src: string, vars: ReadonlyMap<string, unknown> = new 
     }
   }
   if (!curves.length && !errors.length) errors.push(`Nothing to draw: write a curve such as y = ${axis.name}^2`);
+
+  // A y range written with a unit sets the unit of the axis, so the range and the curves agree.
+  if (yWritten.unit && curves.length) {
+    try {
+      if (!yUnit) throw new Error("units");
+      engine().unit(1, yWritten.unit).toNumber(yUnit);
+      yUnit = yWritten.unit;
+    } catch {
+      fail(yWritten.line, new Error(`The y range is in ${yWritten.unit}, which the curves are not`));
+      yRange = null;
+    }
+  }
 
   const [yOffset, yFactor] = scale(yUnit ?? "");
   // Written quantities never change, so each is turned into a plain number once, not at every point.
