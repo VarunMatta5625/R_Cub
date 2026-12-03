@@ -1,7 +1,7 @@
 //! Automatic rolling backups: one consistent copy of the database per day, newest few kept.
 
 use crate::store::{Result, Store};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const KEEP: usize = 7;
@@ -24,6 +24,27 @@ fn ymd(secs: u64) -> (i64, u32, u32) {
 fn file_name(secs: u64) -> String {
     let (y, m, d) = ymd(secs);
     format!("cub-{y:04}-{m:02}-{d:02}.db")
+}
+
+/// Where a manual backup puts the attached files: `notes.db` gets `notes-attachments/` beside it.
+pub fn attachments_folder_for(db: &Path) -> PathBuf {
+    let stem = db.file_stem().and_then(|s| s.to_str()).unwrap_or("cub-backup");
+    db.with_file_name(format!("{stem}-attachments"))
+}
+
+/// Copies every attached file. Encrypted ones stay encrypted. The daily backups do not need this:
+/// they sit beside the attachments folder, which the app never empties except when a note is locked.
+pub fn copy_attachments(from: &Path, to: &Path) -> Result<()> {
+    let Ok(entries) = std::fs::read_dir(from) else { return Ok(()) };
+    std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') || name.ends_with(".deleted") || !e.path().is_file() {
+            continue;
+        }
+        std::fs::copy(e.path(), to.join(name)).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// Writes today's backup into `dir` if it is missing and deletes all but the newest `KEEP`.
@@ -63,6 +84,21 @@ mod tests {
         assert_eq!(ymd(951_782_400), (2000, 2, 29));
         assert_eq!(ymd(1_764_547_200), (2025, 12, 1));
         assert_eq!(file_name(1_764_547_200), "cub-2025-12-01.db");
+    }
+
+    #[test]
+    fn manual_backup_takes_the_attachments() {
+        let root = std::env::temp_dir().join(format!("cub-backup-files-{}", uuid::Uuid::new_v4()));
+        let (from, db) = (root.join("attachments"), root.join("out/notes.db"));
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(db.parent().unwrap()).unwrap();
+        std::fs::write(from.join("a.png"), b"a").unwrap();
+        std::fs::write(from.join("gone.png.deleted"), b"").unwrap();
+        let to = attachments_folder_for(&db);
+        assert_eq!(to, root.join("out/notes-attachments"));
+        copy_attachments(&from, &to).unwrap();
+        assert!(to.join("a.png").is_file() && !to.join("gone.png.deleted").exists());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

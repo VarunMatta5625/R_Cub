@@ -1,4 +1,5 @@
 import { homeDir, join } from "@tauri-apps/api/path";
+import { useEffect, useState } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { importMarkdown } from "../lib/importNotes";
 import { api } from "../lib/api";
@@ -6,6 +7,7 @@ import { setSyncFolder, syncNow, useSync } from "../lib/sync";
 import { confirmEmptyTrash } from "../lib/trash";
 import { FONTS, THEMES, useSettings, type FontId, type FocusScope } from "../lib/settings";
 import { useApp } from "../store";
+import { Overlay } from "./Overlay";
 
 const close = () => useApp.getState().set({ modal: null });
 
@@ -18,6 +20,29 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
+/** Search by meaning: kept with the notes, not with the look of this window. */
+function MeaningSetting() {
+  const [status, setStatus] = useState<[boolean, number]>();
+  const ask = () => void api.meaningStatus().then(setStatus);
+  useEffect(() => {
+    ask();
+    const timer = setInterval(ask, 2000);
+    return () => clearInterval(timer);
+  }, []);
+  const [on, pending] = status ?? [false, 0];
+  return (
+    <>
+      <h4>Search</h4>
+      <Row label="Search by meaning">
+        <input type="checkbox" checked={on} disabled={!status} onChange={(e) => void api.meaningSetEnabled(e.target.checked).then(ask)} />
+      </Row>
+      <div className="muted set-note">
+        {pending > 0 ? `Reading ${pending} note${pending === 1 ? "" : "s"}…` : "Also lists notes that say what you searched for in other words. Works on this Mac only; locked notes are never read."}
+      </div>
+    </>
+  );
+}
+
 export function SettingsModal() {
   const s = useSettings();
   const app = useApp.getState();
@@ -27,7 +52,7 @@ export function SettingsModal() {
   const sync = useSync();
 
   return (
-    <div className="overlay" onMouseDown={close}>
+    <Overlay onClose={close}>
       <div className="dialog settings" onMouseDown={(e) => e.stopPropagation()} onKeyDown={(e) => e.key === "Escape" && close()} tabIndex={-1}>
         <div className="dialog-head">
           <h3>Settings</h3>
@@ -119,6 +144,25 @@ export function SettingsModal() {
           </select>
         </Row>
 
+        <h4>Calculator</h4>
+        <Row label="Significant figures">
+          <input type="number" min={1} max={15} value={s.calcDigits} onChange={(e) => s.set({ calcDigits: Math.min(15, Math.max(1, Math.floor(+e.target.value) || 4)) })} />
+        </Row>
+        <Row label="Always use scientific notation">
+          <input type="checkbox" checked={s.calcScientific} onChange={(e) => s.set({ calcScientific: e.target.checked })} />
+        </Row>
+
+        <MeaningSetting />
+
+        <h4>Flashcards</h4>
+        <Row label="New cards per day">
+          <input type="number" min={0} max={500} value={s.newCardsPerDay} onChange={(e) => s.set({ newCardsPerDay: Math.min(500, Math.max(0, Math.floor(+e.target.value) || 0)) })} />
+        </Row>
+        <Row label="Reviews per day">
+          <input type="number" min={0} max={5000} value={s.reviewsPerDay} onChange={(e) => s.set({ reviewsPerDay: Math.min(5000, Math.max(0, Math.floor(+e.target.value) || 0)) })} />
+        </Row>
+        <div className="muted set-note">Cards come from notes tagged #flashcards: lines like "Question :: Answer", and spoilers.</div>
+
         <h4>Sync</h4>
         <Row label="Folder">
           <span className="muted">{sync.folder ?? "Off"}</span>
@@ -180,7 +224,7 @@ export function SettingsModal() {
               const path = await save({ defaultPath: "cub-backup.db" });
               if (!path) return;
               await api.backup(path);
-              app.notify("Database backed up (attachments: use Export all)");
+              app.notify("Backed up the database, with attached files in a folder beside it");
             })}
           >
             Back up database…
@@ -195,8 +239,10 @@ export function SettingsModal() {
           {[
             ["New note", "⌘N"],
             ["New note in split", "⇧⌘N"],
+            ["New note from template", "⌃⌘N"],
             ["Jump to note", "⌘J"],
             ["Search", "⌘F"],
+            ["Review flashcards", "⌥⌘R"],
             ["Find in note", "⌥⌘F"],
             ["Split pane / close pane", "⌘\\  /  ⌘W"],
             ["Switch pane", "⌥⌘← / ⌥⌘→"],
@@ -240,6 +286,6 @@ export function SettingsModal() {
           ))}
         </div>
       </div>
-    </div>
+    </Overlay>
   );
 }

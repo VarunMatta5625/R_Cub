@@ -9,6 +9,7 @@ export interface SyncReport {
   pushed: number;
   conflicts: number;
   newAttachments: string[];
+  recordsChanged: boolean;
 }
 
 export const useSync = create<{ folder: string | null; busy: boolean; last: number | null; error: string | null }>(() => ({
@@ -25,6 +26,7 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 /** Brings the UI in line with notes the sync changed on disk (reload open editors, drop panes of deleted notes). */
 async function applyReport(r: SyncReport) {
   const app = useApp.getState();
+  if (r.recordsChanged && !r.changed.length) await app.refresh();
   if (r.changed.length) {
     const open = new Set(app.panes.map((p) => p.noteId));
     for (const id of r.changed) {

@@ -25,16 +25,28 @@ uuid = { version = "1", features = ["v4"] }
 tauri-plugin-opener = "2.7.3"
 tauri-plugin-window-state = "2"
 
+# Search by meaning: runs the bundled sentence model on this Mac.
+candle-core = { version = "0.11.1", features = ["accelerate"] }
+candle-nn = { version = "0.11.1", features = ["accelerate"] }
+candle-transformers = { version = "0.11.1", features = ["accelerate"] }
+tokenizers = { version = "0.23.2", default-features = false, features = ["fancy-regex"] }
 # Apple Vision text recognition for images (macOS only).
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-foundation = "0.3"
 objc2-vision = "0.3"
+# PDF page text for search, and writing annotated copies.
+objc2-pdf-kit = "0.3"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSColor"] }
 libc = "0.2"
 # Touch ID (LocalAuthentication) and the login keychain for remembered note passwords.
 objc2-local-authentication = "0.3"
 block2 = "0.6"
 security-framework = "3"
+
+# Unoptimised tensor code would make the model tests take minutes.
+[profile.dev.package."*"]
+opt-level = 2
 
 [profile.release]
 codegen-units = 1

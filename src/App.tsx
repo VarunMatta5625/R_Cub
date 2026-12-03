@@ -18,7 +18,9 @@ import { selectFirstIfNeeded, useApp } from "./store";
 // Rarely-open panels load on first use instead of at startup.
 const Inspector = lazy(() => import("./components/Inspector").then((m) => ({ default: m.Inspector })));
 const TemplatePicker = lazy(() => import("./components/TemplatePicker").then((m) => ({ default: m.TemplatePicker })));
+const NoteTemplatePicker = lazy(() => import("./components/NoteTemplatePicker").then((m) => ({ default: m.NoteTemplatePicker })));
 const CropDialog = lazy(() => import("./components/CropDialog").then((m) => ({ default: m.CropDialog })));
+const ReviewModal = lazy(() => import("./components/ReviewModal").then((m) => ({ default: m.ReviewModal })));
 const SettingsModal = lazy(() => import("./components/SettingsModal").then((m) => ({ default: m.SettingsModal })));
 
 const WIDTHS = { narrow: "540px", medium: "680px", wide: "860px", full: "100%" } as const;
@@ -78,6 +80,9 @@ function onKeyDown(e: KeyboardEvent) {
       break;
     case "Comma":
       if (plain) return run(() => s.set({ modal: { type: "settings" } }));
+      break;
+    case "KeyR":
+      if (e.altKey && !e.shiftKey) return run(() => s.set({ modal: { type: "review" } }));
       break;
     case "KeyI":
       if (e.shiftKey && !e.altKey) return run(() => s.set({ inspectorOpen: !s.inspectorOpen }));
@@ -174,7 +179,7 @@ export default function App() {
     ).then((panes) => {
       s.set({ panes });
       return s.refresh();
-    }).then(selectFirstIfNeeded);
+    }).then(() => selectFirstIfNeeded());
     const un = listen("quick-new", () => {
       const a = useApp.getState();
       if (["trash", "archive", "locked"].includes(a.view)) a.setView("notes");
@@ -249,9 +254,19 @@ export default function App() {
           <TemplatePicker noteId={modal.noteId} />
         </Suspense>
       )}
+      {modal?.type === "noteTemplates" && (
+        <Suspense fallback={null}>
+          <NoteTemplatePicker />
+        </Suspense>
+      )}
       {modal?.type === "crop" && (
         <Suspense fallback={null}>
-          <CropDialog name={modal.name} onDone={modal.onDone} />
+          <CropDialog name={modal.name} noteId={modal.noteId} onDone={modal.onDone} />
+        </Suspense>
+      )}
+      {modal?.type === "review" && (
+        <Suspense fallback={null}>
+          <ReviewModal noteId={modal.noteId} />
         </Suspense>
       )}
       {modal?.type === "setLock" && <SetLockDialog noteId={modal.noteId} />}

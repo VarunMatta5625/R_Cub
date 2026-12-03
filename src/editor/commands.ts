@@ -2,7 +2,11 @@ import type { ChangeSpec, EditorState } from "@codemirror/state";
 import { EditorSelection } from "@codemirror/state";
 import type { EditorView, KeyBinding } from "@codemirror/view";
 import { COLOR_LETTERS, scanFormats, type FormatMark } from "../lib/ext";
+import { isTableLine, parseTable, writeTable } from "../lib/tables";
+import { foldAllHeadings, unfoldAll } from "./folding";
+import { insertFootnote } from "./footnotes";
 import { latexSpans, spanAt } from "./latexWidgets";
+import { openCell } from "./tableWidget";
 
 type Cmd = (view: EditorView) => boolean;
 
@@ -101,12 +105,6 @@ const insertLink: Cmd = (view) => {
 
 // ---- tables -------------------------------------------------------------
 
-const splitRow = (line: string): string[] => {
-  const cells = line.trim().replace(/^\|/, "").replace(/\|$/, "").split(/(?<!\\)\|/);
-  return cells.map((c) => c.trim());
-};
-const isTableLine = (t: string) => /^\s*\|.*\|\s*$/.test(t);
-
 /** Aligns the pipe table around the cursor. */
 export function formatTable(state: EditorState): ChangeSpec | null {
   const doc = state.doc;
@@ -116,26 +114,10 @@ export function formatTable(state: EditorState): ChangeSpec | null {
   let b = cur;
   while (a > 1 && isTableLine(doc.line(a - 1).text)) a--;
   while (b < doc.lines && isTableLine(doc.line(b + 1).text)) b++;
-  const rows: string[][] = [];
-  for (let n = a; n <= b; n++) rows.push(splitRow(doc.line(n).text));
-  const cols = Math.max(...rows.map((r) => r.length));
-  const isDelim = (r: string[]) => r.length > 0 && r.every((c) => /^:?-{1,}:?$/.test(c));
-  const widths = Array.from({ length: cols }, (_, i) =>
-    Math.max(3, ...rows.filter((r) => !isDelim(r)).map((r) => [...(r[i] ?? "")].length)),
-  );
-  const lines = rows.map((r, idx) => {
-    const cells = Array.from({ length: cols }, (_, i) => {
-      const c = r[i] ?? "";
-      if (idx === 1 && isDelim(rows[1])) {
-        const left = c.startsWith(":");
-        const right = c.endsWith(":") && c.length > 1;
-        return (left ? ":" : "-") + "-".repeat(widths[i] - 2) + (right ? ":" : "-");
-      }
-      return c + " ".repeat(widths[i] - [...c].length);
-    });
-    return "| " + cells.join(" | ") + " |";
-  });
-  return { from: doc.line(a).from, to: doc.line(b).to, insert: lines.join("\n") };
+  const lines: string[] = [];
+  for (let n = a; n <= b; n++) lines.push(doc.line(n).text);
+  const table = parseTable(lines);
+  return table ? { from: doc.line(a).from, to: doc.line(b).to, insert: writeTable(table) } : null;
 }
 
 const alignTable: Cmd = (view) => {
@@ -145,13 +127,55 @@ const alignTable: Cmd = (view) => {
   return true;
 };
 
+/** Inserts an empty table and opens its first cell. */
 const insertTable: Cmd = (view) => {
-  const table = "| Column | Column |\n| ------ | ------ |\n|        |        |\n";
-  const { from } = view.state.selection.main;
-  const line = view.state.doc.lineAt(from);
+  const table = writeTable({ rows: [["Column", "Column"], ["", ""]], align: [null, null] });
+  const line = view.state.doc.lineAt(view.state.selection.main.from);
+  const lead = line.text.trim() ? "\n\n" : line.number > 1 && view.state.doc.line(line.number - 1).text.trim() ? "\n" : "";
   const at = line.text.trim() ? line.to : line.from;
-  const insert = (line.text.trim() ? "\n\n" : "") + table;
-  view.dispatch({ changes: { from: at, insert }, selection: { anchor: at + insert.length - 1 - 7 }, userEvent: "input.format", scrollIntoView: true });
+  const below = line.number < view.state.doc.lines ? view.state.doc.line(line.number + 1).text : "";
+  const insert = lead + table + (below.trim() ? "\n\n" : "\n");
+  view.dispatch({ changes: { from: at, insert }, selection: { anchor: at + insert.length }, userEvent: "input.format", scrollIntoView: true });
+  openCell(view, at + lead.length, 0, 0);
+  return true;
+};
+
+const CALC_SAMPLE = "u = 3 m/s\na = 9.8 m/s^2\nt = 2 s\nv = u + a*t =";
+
+const PLOT_SAMPLE = "A = slider(0, 5, 2)\nw = slider(0.5, 10, 2)\ny = A * sin(w * x)\nx: -10 .. 10";
+
+/** Inserts a calculator or plot block with an example selected, ready to type over. */
+const insertFence = (language: string, sample: string): Cmd => (view) => {
+  const { state } = view;
+  const line = state.doc.lineAt(state.selection.main.from);
+  const blank = !line.text.trim();
+  const from = blank ? line.from : line.to;
+  const head = (blank ? "" : "\n\n") + "```" + language + "\n";
+  view.dispatch({
+    changes: { from, to: line.to, insert: head + sample + "\n```\n" },
+    selection: { anchor: from + head.length, head: from + head.length + sample.length },
+    userEvent: "input.format",
+    scrollIntoView: true,
+  });
+  return true;
+};
+
+/** Makes the selected lines the body of a callout, or inserts an empty one. */
+const insertCallout: Cmd = (view) => {
+  const { state } = view;
+  const sel = state.selection.main;
+  const a = state.doc.lineAt(sel.from);
+  const b = state.doc.lineAt(sel.to);
+  const text = state.sliceDoc(a.from, b.to);
+  const body = text.trim() ? text.split("\n").map((l) => "> " + l).join("\n") : "> ";
+  const head = "> [!note] ";
+  const lead = a.number > 1 && state.doc.line(a.number - 1).text.trim() ? "\n" : "";
+  view.dispatch({
+    changes: { from: a.from, to: b.to, insert: lead + head + "\n" + body },
+    selection: { anchor: a.from + lead.length + head.length },
+    userEvent: "input.format",
+    scrollIntoView: true,
+  });
   return true;
 };
 
@@ -306,6 +330,12 @@ export const formatCommands: Record<string, Cmd> = {
   todo: toggleTodo,
   alignTable,
   insertTable,
+  callout: insertCallout,
+  calc: insertFence("calc", CALC_SAMPLE),
+  sliderPlot: insertFence("plot", PLOT_SAMPLE),
+  footnote: insertFootnote,
+  foldAll: foldAllHeadings,
+  unfoldAll,
   h1: heading(1),
   h2: heading(2),
   h3: heading(3),

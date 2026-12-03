@@ -24,9 +24,12 @@ const CODE_FENCE = /^\s{0,3}(\x60{3,}|~{3,})/;
 const LATEX_OPEN = /^\s{0,3}\|\|\|([\w-]*)[ \t]*$/;
 const LATEX_CLOSE = /^\s{0,3}\|\|\|[ \t]*$/;
 
-function maskCode(line: string): string {
-  return line.replace(/(\x60+)(?:(?!\1)[\s\S])*?\1/g, (m) => " ".repeat(m.length));
+function maskCode(line: string, fill = " "): string {
+  return line.replace(/(\x60+)(?:(?!\1)[\s\S])*?\1/g, (m) => fill.repeat(m.length));
 }
+
+/** Stands for inline math or code while format marks are matched: ordinary text that is never a delimiter. */
+const OPAQUE = "\x01";
 
 /** Inline math on one line: [from, to, src, display] relative to the line. */
 function inlineMath(line: string): { from: number; to: number; src: string; display: boolean }[] {
@@ -220,29 +223,36 @@ export function scanFormats(text: string, latex?: LatexSpan[]): FormatSpan[] {
   return out.sort((a, b) => a.from - b.from || b.to - a.to);
 }
 
-function maskCodeAndLatex(text: string, spans: LatexSpan[]): string {
-  let t = text;
-  const blank = (from: number, to: number) => {
-    t = t.slice(0, from) + t.slice(from, to).replace(/[^\n]/g, " ") + t.slice(to);
-  };
-  for (const s of spans) if (s.closed) blank(s.from, s.to);
-  // Code fences and inline code.
-  let offset = 0;
-  let fence: string | null = null;
-  for (const line of t.split("\n")) {
-    const f = CODE_FENCE.exec(line);
-    if (fence) {
-      if (f && f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
-      blank(offset, offset + line.length);
-    } else if (f) {
-      fence = f[1];
-      blank(offset, offset + line.length);
-    } else if (line.includes("\x60")) {
-      t = t.slice(0, offset) + maskCode(line) + t.slice(offset + line.length);
-    }
-    offset += line.length + 1;
+export function maskCodeAndLatex(text: string, spans: LatexSpan[]): string {
+  // Built from pieces and joined once: this runs on every keystroke, and a long note has many formulas.
+  const parts: string[] = [];
+  let last = 0;
+  // Inline math and code are still content: "<?$x$?>" is a spoiler of a formula. Blocks are not.
+  for (const s of spans) {
+    if (!s.closed || s.from < last) continue;
+    parts.push(text.slice(last, s.from), text.slice(s.from, s.to).replace(/[^\n]/g, s.block ? " " : OPAQUE));
+    last = s.to;
   }
-  return t;
+  parts.push(text.slice(last));
+  // Code fences and inline code.
+  let fence: string | null = null;
+  const blank = (line: string) => " ".repeat(line.length);
+  return parts
+    .join("")
+    .split("\n")
+    .map((line) => {
+      const f = CODE_FENCE.exec(line);
+      if (fence) {
+        if (f && f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
+        return blank(line);
+      }
+      if (f) {
+        fence = f[1];
+        return blank(line);
+      }
+      return line.includes("\x60") ? maskCode(line, OPAQUE) : line;
+    })
+    .join("\n");
 }
 
 /** Removes format delimiters, keeping the text inside; for titles, snippets and the search index. */

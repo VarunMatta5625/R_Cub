@@ -10,6 +10,8 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+# Copied from pdfjs-dist when Vite starts.
+public/pdfjs/
 *.local
 
 # Editor directories and files
@@ -29,3 +31,6 @@ dist-ssr
 .playwright-mcp/
 .env
 .env.*
+
+# Fetched by scripts/fetch-model.sh.
+src-tauri/resources/minilm/

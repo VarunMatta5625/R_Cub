@@ -1,16 +1,21 @@
 mod backup;
 mod biometric;
 mod crypto;
+mod meaning;
 mod menu;
 mod ocr;
+mod pdf;
 mod store;
 mod sync;
+mod vault;
 
 use std::path::PathBuf;
 use store::{Counts, Filter, Meta, Note, Result, Store, Summary, TagPair, Version};
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{Emitter, Manager, RunEvent, State, WindowEvent};
 use tauri_plugin_global_shortcut::{Code, Modifiers, ShortcutState};
+use vault::Vault;
+use meaning::Meaning;
 
 struct Paths {
     attachments: PathBuf,
@@ -66,22 +71,52 @@ async fn create_note(store: State<'_, Store>, body: String, meta: Meta) -> Resul
     store.create(&body, &meta)
 }
 #[tauri::command]
-async fn save_note(store: State<'_, Store>, id: String, body: String, meta: Meta, password: Option<String>) -> Result<()> {
-    store.save(&id, &body, &meta, password.as_deref())
+async fn save_note(store: State<'_, Store>, vault: State<'_, Vault>, id: String, body: String, meta: Meta, password: Option<String>) -> Result<()> {
+    vault.save_note(&store, &id, &body, &meta, password.as_deref())
 }
 #[tauri::command]
 async fn set_flag(store: State<'_, Store>, id: String, flag: String, value: bool) -> Result<()> {
     store.set_flag(&id, &flag, value)
 }
 #[tauri::command]
-async fn delete_note(store: State<'_, Store>, id: String) -> Result<()> {
+async fn delete_note(store: State<'_, Store>, vault: State<'_, Vault>, paths: State<'_, Paths>, id: String) -> Result<()> {
     store.delete(&id)?;
+    vault.forget(&id);
+    vault::sweep(&store, &paths.attachments)?;
     forget_orphans(&store)
 }
 #[tauri::command]
 async fn empty_trash(store: State<'_, Store>) -> Result<()> {
     store.empty_trash()?;
     forget_orphans(&store)
+}
+
+/// Notes that match the search in other words; empty when search by meaning is off.
+#[tauri::command]
+async fn related_notes(app: tauri::AppHandle, filter: Filter) -> Result<Vec<meaning::Related>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = app.state::<Store>();
+        if !store.meaning_enabled()? || filter.for_meaning().is_none() {
+            return Ok(Vec::new());
+        }
+        meaning::related(&store, &*app.state::<Meaning>().model()?, &filter)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+/// Whether search by meaning is on, and how many notes it has still to read.
+#[tauri::command]
+async fn meaning_status(store: State<'_, Store>) -> Result<(bool, usize)> {
+    let on = store.meaning_enabled()?;
+    Ok((on, if on { store.meaning_pending()?.len() } else { 0 }))
+}
+#[tauri::command]
+async fn meaning_set_enabled(store: State<'_, Store>, meaning: State<'_, Meaning>, on: bool) -> Result<()> {
+    store.meaning_set_enabled(on)?;
+    if !on {
+        meaning.unload();
+    }
+    Ok(())
 }
 
 /// Deletes keychain passwords of notes that are gone or no longer locked.
@@ -128,17 +163,45 @@ async fn tag_pairs(store: State<'_, Store>) -> Result<Vec<TagPair>> {
     store.tag_pairs()
 }
 #[tauri::command]
-async fn lock_note(store: State<'_, Store>, id: String, password: String) -> Result<()> {
-    store.lock(&id, &password)
+async fn lock_note(store: State<'_, Store>, vault: State<'_, Vault>, paths: State<'_, Paths>, id: String, password: String) -> Result<()> {
+    vault.lock(&store, &paths.attachments, &id, &password)
+}
+/// The note's text. Its attachments stay readable until `forget_note`.
+#[tauri::command]
+async fn unlock_note(store: State<'_, Store>, vault: State<'_, Vault>, paths: State<'_, Paths>, id: String, password: String) -> Result<String> {
+    vault.open(&store, &paths.attachments, &id, &password)
 }
 #[tauri::command]
-async fn unlock_note(store: State<'_, Store>, id: String, password: String) -> Result<String> {
-    store.unlock(&id, &password)
+async fn forget_note(vault: State<'_, Vault>, id: String) -> Result<()> {
+    vault.forget(&id);
+    Ok(())
+}
+/// Readable copies of an unlocked note's attachments, for duplicating or exporting its text elsewhere.
+#[tauri::command]
+async fn reveal_attachments(store: State<'_, Store>, vault: State<'_, Vault>, paths: State<'_, Paths>, id: String, text: String) -> Result<String> {
+    vault.reveal(&store, &paths.attachments, &id, &text)
 }
 #[tauri::command]
-async fn remove_lock(store: State<'_, Store>, id: String, password: String, meta: Meta) -> Result<()> {
-    store.remove_lock(&id, &password, &meta)?;
+async fn remove_lock(store: State<'_, Store>, vault: State<'_, Vault>, paths: State<'_, Paths>, id: String, password: String, meta: Meta) -> Result<()> {
+    vault.remove_lock(&store, &paths.attachments, &id, &password, &meta)?;
     forget_orphans(&store)
+}
+
+#[tauri::command]
+async fn records_get(store: State<'_, Store>, kind: String, prefix: String) -> Result<Vec<(String, String)>> {
+    store.records(&kind, &prefix)
+}
+#[tauri::command]
+async fn record_put(store: State<'_, Store>, kind: String, key: String, value: Option<String>) -> Result<()> {
+    store.record_put(&kind, &key, value.as_deref())
+}
+#[tauri::command]
+async fn annotations_get(store: State<'_, Store>, vault: State<'_, Vault>, name: String) -> Result<Vec<(String, String)>> {
+    vault.annotations(&store, &name)
+}
+#[tauri::command]
+async fn annotation_put(store: State<'_, Store>, vault: State<'_, Vault>, name: String, id: String, json: Option<String>) -> Result<()> {
+    vault.put_annotation(&store, &name, &id, json.as_deref())
 }
 #[tauri::command]
 async fn backlinks(store: State<'_, Store>, id: String, title: String) -> Result<Vec<Summary>> {
@@ -167,15 +230,60 @@ async fn bodies_for_tag(store: State<'_, Store>, tag: String) -> Result<Vec<(Str
 
 /// Stores a pasted/dropped image; returns the file name used in `![](att:NAME)`.
 #[tauri::command]
-async fn save_attachment(paths: State<'_, Paths>, queue: State<'_, ocr::OcrQueue>, data_b64: String, ext: String) -> Result<String> {
+async fn save_attachment(paths: State<'_, Paths>, vault: State<'_, Vault>, queue: State<'_, ocr::OcrQueue>, data_b64: String, ext: String, note_id: Option<String>) -> Result<String> {
     use base64::{Engine, engine::general_purpose::STANDARD};
     let ext: String = ext.chars().filter(|c| c.is_ascii_alphanumeric()).take(8).collect::<String>().to_lowercase();
     let bytes = STANDARD.decode(data_b64).map_err(|e| e.to_string())?;
-    let name = format!("{}.{}", uuid::Uuid::new_v4(), if ext.is_empty() { "png" } else { &ext });
-    std::fs::create_dir_all(&paths.attachments).map_err(|e| e.to_string())?;
-    std::fs::write(paths.attachments.join(&name), bytes).map_err(|e| e.to_string())?;
-    queue.push(name.clone()); // text inside the picture becomes searchable shortly after
+    let name = vault.save(&paths.attachments, note_id.as_deref(), &bytes, if ext.is_empty() { "png" } else { &ext })?;
+    if !vault::is_sealed(&name) {
+        queue.push(name.clone()); // text inside the picture becomes searchable shortly after
+    }
     Ok(name)
+}
+
+/// Copies a PDF chosen in the file dialog into the attachments, without passing it through the web view.
+#[tauri::command]
+async fn import_pdf(paths: State<'_, Paths>, vault: State<'_, Vault>, queue: State<'_, ocr::OcrQueue>, path: String, note_id: Option<String>) -> Result<String> {
+    if !pdf::is_pdf(&path) {
+        return Err("not a PDF file".to_string().into());
+    }
+    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+    keep_pdf(&paths, &vault, &queue, &bytes, note_id.as_deref())
+}
+
+/// A pasted or dropped PDF, sent as raw bytes; the note's id is in the `x-note` header.
+#[tauri::command]
+async fn save_pdf(paths: State<'_, Paths>, vault: State<'_, Vault>, queue: State<'_, ocr::OcrQueue>, request: tauri::ipc::Request<'_>) -> Result<String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("expected the file's bytes".to_string().into());
+    };
+    let note_id = request.headers().get("x-note").and_then(|v| v.to_str().ok()).map(str::to_string);
+    keep_pdf(&paths, &vault, &queue, bytes, note_id.as_deref())
+}
+
+fn keep_pdf(paths: &Paths, vault: &Vault, queue: &ocr::OcrQueue, bytes: &[u8], note_id: Option<&str>) -> Result<String> {
+    if !bytes.starts_with(b"%PDF") {
+        return Err("not a PDF file".to_string().into());
+    }
+    let name = vault.save(&paths.attachments, note_id, bytes, "pdf")?;
+    if !vault::is_sealed(&name) {
+        queue.push(name.clone());
+    }
+    Ok(name)
+}
+
+/// Writes a copy of an attached PDF with its annotations in it.
+#[tauri::command]
+async fn export_annotated_pdf(app: tauri::AppHandle, name: String, path: String) -> Result<()> {
+    if !safe_name(&name) {
+        return Err("bad attachment name".to_string().into());
+    }
+    let (store, vault, dirs) = (app.state::<Store>(), app.state::<Vault>(), app.state::<Paths>());
+    let bytes = vault.read(&dirs.attachments, &name).ok_or_else(|| "unlock the note first".to_string())?;
+    let marks: Vec<pdf::Mark> = vault.annotations(&store, &name)?.into_iter().filter_map(|(_, json)| serde_json::from_str(&json).ok()).collect();
+    let out = pdf::annotated(&bytes, &marks)?;
+    std::fs::write(path, out).map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 /// Attachment names are file names the app made itself; anything else never touches the disk.
@@ -261,9 +369,12 @@ async fn sync_now(app: tauri::AppHandle) -> Result<sync::Report> {
     Ok(report.0)
 }
 
+/// Writes the database to `path` and the attached files into a folder beside it.
 #[tauri::command]
-async fn backup_db(store: State<'_, Store>, path: String) -> Result<()> {
-    store.backup(&PathBuf::from(path))
+async fn backup_db(store: State<'_, Store>, paths: State<'_, Paths>, path: String) -> Result<()> {
+    let path = PathBuf::from(path);
+    store.backup(&path)?;
+    backup::copy_attachments(&paths.attachments, &backup::attachments_folder_for(&path))
 }
 
 /// Writes every unlocked note as a .md file (plus attachments/) into `dir`. Returns the count.
@@ -288,15 +399,22 @@ async fn export_all(store: State<'_, Store>, paths: State<'_, Paths>, dir: Strin
     if paths.attachments.is_dir() {
         let dest = dir.join("attachments");
         std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
-        for entry in std::fs::read_dir(&paths.attachments).map_err(|e| e.to_string())?.flatten() {
-            let _ = std::fs::copy(entry.path(), dest.join(entry.file_name()));
+        // Only files an exported (unlocked) note refers to: never those of locked notes.
+        for (_, body) in &notes {
+            for name in vault::references(body).into_iter().filter(|n| !vault::is_sealed(n)) {
+                let source = paths.attachments.join(&name);
+                if source.is_file() {
+                    std::fs::copy(source, dest.join(&name)).map_err(|e| e.to_string())?;
+                }
+            }
         }
     }
     Ok(notes.len())
 }
 
 fn mime_for(name: &str) -> &'static str {
-    match name.rsplit('.').next().unwrap_or("") {
+    match name.trim_end_matches(".enc").rsplit('.').next().unwrap_or("") {
+        "pdf" => "application/pdf",
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
         "gif" => "image/gif",
@@ -308,6 +426,8 @@ fn mime_for(name: &str) -> &'static str {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // SAFETY: the first thing the app does; no other thread has started.
+    unsafe { meaning::limit_threads() };
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -337,7 +457,8 @@ pub fn run() {
             let name = request.uri().path().trim_start_matches('/').to_string();
             let safe = safe_name(&name);
             let dir = ctx.app_handle().state::<Paths>().attachments.clone();
-            match safe.then(|| std::fs::read(dir.join(&name)).ok()).flatten() {
+            let vault = ctx.app_handle().state::<Vault>();
+            match safe.then(|| vault.read(&dir, &name)).flatten() {
                 Some(bytes) => respond(200, mime_for(&name), bytes),
                 None => respond(404, "text/plain", Vec::new()),
             }
@@ -347,7 +468,10 @@ pub fn run() {
             std::fs::create_dir_all(&data)?;
             app.manage(Store::open(&data.join("cub.db")).map_err(|e| e.to_string())?);
             app.manage(Paths { attachments: data.join("attachments") });
+            app.manage(Vault::default());
             app.manage(ocr::start(app.handle().clone(), data.join("attachments")));
+            app.manage(Meaning::new(app.path().resource_dir()?.join("minilm")));
+            meaning::start(app.handle().clone());
             // Daily rolling backup; the thread sleeps between checks so it costs nothing while idle.
             let handle = app.handle().clone();
             let backups = data.join("backups");
@@ -381,9 +505,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             list_notes, get_note, note_summary, create_note, save_note, set_flag, delete_note, empty_trash, counts, tag_pairs,
-            lock_note, unlock_note, remove_lock, backlinks, find_by_title, suggest_titles, versions, version_body,
-            bodies_for_tag, save_attachment, image_text, copy_text, templates_get, templates_set, read_text_file, write_text_file, backup_db, export_all, quit_app, print_page,
-            sync_folder, sync_set_folder, sync_now, bio_available, bio_has, bio_remember, bio_unlock
+            lock_note, unlock_note, forget_note, reveal_attachments, remove_lock, records_get, record_put, annotations_get, annotation_put, backlinks, find_by_title, suggest_titles, versions, version_body,
+            bodies_for_tag, save_attachment, import_pdf, save_pdf, export_annotated_pdf, image_text, copy_text, templates_get, templates_set, read_text_file, write_text_file, backup_db, export_all, quit_app, print_page,
+            sync_folder, sync_set_folder, sync_now, related_notes, meaning_status, meaning_set_enabled, bio_available, bio_has, bio_remember, bio_unlock
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

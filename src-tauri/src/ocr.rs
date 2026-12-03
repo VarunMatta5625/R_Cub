@@ -1,6 +1,7 @@
 //! Text recognition for attached images using Apple's Vision framework. Results go into
 //! `attachment_text` so search can find words that only appear inside pictures.
 
+use crate::pdf;
 use crate::store::Store;
 use tauri::Manager;
 use std::path::{Path, PathBuf};
@@ -97,27 +98,33 @@ pub fn start(app: tauri::AppHandle, dir: PathBuf) -> OcrQueue {
 
 fn process(store: &Store, dir: &Path, name: &str) {
     let path = dir.join(name);
-    let text = if is_image(name) && path.is_file() {
-        recognize(&path).unwrap_or_else(|e| {
-            eprintln!("ocr: {name}: {e}");
-            String::new()
-        })
+    let report = |e: String| {
+        eprintln!("ocr: {name}: {e}");
+        String::new()
+    };
+    let text = if !path.is_file() {
+        String::new()
+    } else if is_image(name) {
+        recognize(&path).map(|t| t.trim().to_string()).unwrap_or_else(report)
+    } else if pdf::is_pdf(name) {
+        // Selectable text only, one form feed between pages. Not trimmed: the feeds count pages.
+        std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| pdf::indexed_text(&b)).unwrap_or_else(report)
     } else {
         String::new()
     };
-    // An empty result is stored too, so an image with no text (or an unsupported one) is not retried every launch.
-    if let Err(e) = store.set_attachment_text(name, text.trim()) {
+    // An empty result is stored too, so a file with no text (or an unsupported one) is not retried every launch.
+    if let Err(e) = store.set_attachment_text(name, &text) {
         eprintln!("ocr: could not store text for {name}: {e}");
     }
     std::thread::sleep(std::time::Duration::from_millis(150));
 }
 
 #[cfg(target_os = "macos")]
-fn lower_priority() {
+pub(crate) fn lower_priority() {
     // QOS_CLASS_UTILITY: long-running work the user is not waiting on.
     unsafe {
         libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_UTILITY, 0);
     }
 }
 #[cfg(not(target_os = "macos"))]
-fn lower_priority() {}
+pub(crate) fn lower_priority() {}

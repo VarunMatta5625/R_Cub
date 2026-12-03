@@ -6,9 +6,12 @@ import { blockAtCursor, editorText, execFormat, flushAll } from "../editor/regis
 import { addUserTemplate } from "../latex/templates";
 import { useApp } from "../store";
 import { api } from "./api";
+import { typingElsewhere } from "./focus";
 import { exportHtml, exportMarkdown, printNote } from "./exportNote";
 import { openDailyNote } from "./dailyNote";
 import { importMarkdown } from "./importNotes";
+import { attachPdf } from "./pdfAttach";
+import { saveAsTemplate } from "./noteActions";
 
 const activeNoteId = () => {
   const s = useApp.getState();
@@ -36,8 +39,8 @@ async function exportActive(kind: "md" | "html" | "pdf") {
     const body = editorText(id) ?? (n.locked ? null : (await api.get(id)).body);
     if (body === null) return useApp.getState().notify("Unlock the note first");
     if (kind === "md") await exportMarkdown(n.title, body);
-    else if (kind === "html") await exportHtml(n.title, body);
-    else await printNote(body);
+    else if (kind === "html") await exportHtml(n.title, body, id);
+    else await printNote(body, id);
   });
 }
 
@@ -70,6 +73,8 @@ function run(id: string) {
   if (id.startsWith("fmt:")) {
     const fid = id.slice(4) as FormatId;
     if (!(fid in formatCommands)) return;
+    // Formatting acts at the note's cursor, which is out of sight behind a dialog or while another control has the keyboard.
+    if (s.modal || typingElsewhere()) return;
     return withActiveNote((n) => {
       if (!execFormat(n, fid)) s.notify("Open an editable note first");
     });
@@ -84,10 +89,16 @@ function run(id: string) {
       return s.newNote({ split: true });
     case "daily":
       return openDailyNote();
+    case "new_template":
+      return s.set({ modal: { type: "noteTemplates" } });
+    case "save_template":
+      return withActiveNote(async (n) => saveAsTemplate(await api.summary(n)));
     case "quick_open":
       return s.set({ modal: { type: "quickopen", split: false } });
     case "import":
       return importMarkdown();
+    case "attach_pdf":
+      return withActiveNote((n) => attachPdf(n));
     case "export_md":
       return exportActive("md");
     case "export_html":
@@ -108,6 +119,8 @@ function run(id: string) {
       return s.set({ inspectorOpen: !s.inspectorOpen });
     case "focus":
       return s.setFocus(!s.focus);
+    case "review":
+      return s.set({ modal: { type: "review" } });
     case "split":
       return s.splitPane();
     case "split_dir":
@@ -130,7 +143,10 @@ function run(id: string) {
       return withActiveNote((n) => s.set({ modal: { type: "setLock", noteId: n } }));
     case "note_duplicate":
       return withActiveNote(async (n) => {
-        const body = editorText(n) ?? (await api.get(n)).body;
+        const locked = (await api.summary(n)).locked;
+        let body = editorText(n) ?? (locked ? null : (await api.get(n)).body);
+        if (body === null) return s.notify("Unlock the note first");
+        if (locked) body = await api.revealAttachments(n, body);
         await s.newNote({ body });
       });
   }

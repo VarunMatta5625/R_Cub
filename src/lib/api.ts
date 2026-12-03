@@ -45,6 +45,11 @@ export interface TagPair {
 export const api = {
   list: (filter: Filter) => invoke<Summary[]>("list_notes", { filter }),
   get: (id: string) => invoke<Note>("get_note", { id }),
+  /** Notes close in meaning to the search, with the passage that matched. */
+  related: (filter: Filter) => invoke<(Summary & { passage: string })[]>("related_notes", { filter }),
+  /** [search by meaning is on, notes it has still to read] */
+  meaningStatus: () => invoke<[boolean, number]>("meaning_status"),
+  meaningSetEnabled: (on: boolean) => invoke<void>("meaning_set_enabled", { on }),
   summary: (id: string) => invoke<Summary>("note_summary", { id }),
   create: (body: string, meta: Meta) => invoke<Note>("create_note", { body, meta }),
   save: (id: string, body: string, meta: Meta, password?: string) =>
@@ -64,7 +69,16 @@ export const api = {
   versions: (id: string) => invoke<Version[]>("versions", { id }),
   versionBody: (versionId: number) => invoke<string>("version_body", { versionId }),
   bodiesForTag: (tag: string) => invoke<[string, string][]>("bodies_for_tag", { tag }),
-  saveAttachment: (dataB64: string, ext: string) => invoke<string>("save_attachment", { dataB64, ext }),
+  /** `noteId` lets a file added to an unlocked locked note be encrypted from the start. */
+  saveAttachment: (dataB64: string, ext: string, noteId?: string) => invoke<string>("save_attachment", { dataB64, ext, noteId: noteId ?? null }),
+  /** Drops the keys held for an unlocked note. */
+  forgetNote: (id: string) => invoke<void>("forget_note", { id }),
+  /** The text of an unlocked note with readable copies in place of its encrypted attachments. */
+  revealAttachments: (id: string, text: string) => invoke<string>("reveal_attachments", { id, text }),
+  records: (kind: string, prefix = "") => invoke<[string, string][]>("records_get", { kind, prefix }),
+  recordPut: (kind: string, key: string, value: string | null) => invoke<void>("record_put", { kind, key, value }),
+  annotations: (name: string) => invoke<[string, string][]>("annotations_get", { name }),
+  annotationPut: (name: string, id: string, json: string | null) => invoke<void>("annotation_put", { name, id, json }),
   /** Text recognised in an attached image (reads the image now if the background reader has not yet). */
   imageText: (name: string) => invoke<string>("image_text", { name }),
   copyText: (text: string) => invoke<void>("copy_text", { text }),
@@ -75,5 +89,10 @@ export const api = {
   backup: (path: string) => invoke<void>("backup_db", { path }),
   exportAll: (dir: string) => invoke<number>("export_all", { dir }),
 };
+
+/** PDFs are large, so their bytes travel raw rather than as base64. */
+export const savePdf = (bytes: Uint8Array, noteId: string) => invoke<string>("save_pdf", bytes, { headers: { "x-note": noteId } });
+export const importPdf = (path: string, noteId: string) => invoke<string>("import_pdf", { path, noteId });
+export const exportAnnotatedPdf = (name: string, path: string) => invoke<void>("export_annotated_pdf", { name, path });
 
 export const attachmentUrl = (name: string) => `att://localhost/${name}`;

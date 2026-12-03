@@ -3,6 +3,7 @@ import { insertBlock } from "../editor/registry";
 import { renderBlock, type Shown } from "../latex/render";
 import { allTemplates, filterTemplates, removeUserTemplate, type Template } from "../latex/templates";
 import { useApp } from "../store";
+import { Overlay } from "./Overlay";
 
 const previews = new Map<string, Shown>();
 
@@ -59,7 +60,7 @@ export function TemplatePicker({ noteId }: { noteId: string }) {
   };
 
   return (
-    <div className="overlay" onMouseDown={close}>
+    <Overlay onClose={close}>
       <div className="dialog quick templates" onMouseDown={(e) => e.stopPropagation()}>
         <input
           autoFocus
@@ -104,6 +105,6 @@ export function TemplatePicker({ noteId }: { noteId: string }) {
         </div>
         <div className="quick-hint">↵ insert · ↑↓ choose{current?.id.startsWith("user:") ? " · ⌘⌫ delete" : ""} · esc close · save your own from the Format menu</div>
       </div>
-    </div>
+    </Overlay>
   );
 }

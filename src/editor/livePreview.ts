@@ -7,11 +7,16 @@ import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, typ
 import { classHighlighter } from "@lezer/highlight";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { attachmentUrl } from "../lib/api";
+import { calloutName, parseCallout } from "../lib/callouts";
 import { showMenuAt } from "../components/ContextMenu";
 import { scanFormats, splitAlt, type FormatMark, type FormatSpan } from "../lib/ext";
+import { parsePdfRef } from "../lib/pdfEmbed";
+import { useApp } from "../store";
+import { pdfLayout, pdfWidget } from "./pdfWidgets";
 import { scan, type Token } from "../lib/parse";
+import { FootnoteDefWidget, FootnoteRefWidget, footnotes } from "./footnotes";
 import { endImageDrag, imageMenu, setImageWidth, startImageDrag } from "./imageActions";
-import { latexSpans, spanAt } from "./latexWidgets";
+import { equations, latexSpans, spanAt } from "./latexWidgets";
 
 export const hideSyntax = Facet.define<boolean, boolean>({ combine: (v) => v[0] ?? true });
 
@@ -50,6 +55,38 @@ class CheckboxWidget extends WidgetType {
   }
   ignoreEvent() {
     return true;
+  }
+}
+
+/** The word shown where a callout's `[!type]` marker is, when it has no title of its own. */
+class CalloutLabel extends WidgetType {
+  constructor(readonly text: string) {
+    super();
+  }
+  toDOM() {
+    const s = document.createElement("span");
+    s.className = "cm-callout-label";
+    s.textContent = this.text;
+    return s;
+  }
+  eq(o: CalloutLabel) {
+    return o.text === this.text;
+  }
+}
+
+/** "Figure 3: " in front of a labelled caption. */
+class FigureNumber extends WidgetType {
+  constructor(readonly number: string) {
+    super();
+  }
+  toDOM() {
+    const s = document.createElement("span");
+    s.className = "cm-figure-number";
+    s.textContent = `Figure ${this.number}: `;
+    return s;
+  }
+  eq(o: FigureNumber) {
+    return o.number === this.number;
   }
 }
 
@@ -160,7 +197,8 @@ const formatMarks = new Map<string, Decoration>();
 function formatMark(f: FormatSpan): Decoration {
   const cls = FORMAT_CLASS[f.mark] + (f.color ? " fmt-c-" + f.color : "");
   let d = formatMarks.get(cls);
-  if (!d) formatMarks.set(cls, (d = Decoration.mark({ class: cls })));
+  if (!d) // Inclusive, so the style still wraps a rendered formula that starts or ends exactly where the mark does.
+  formatMarks.set(cls, (d = Decoration.mark({ class: cls, inclusive: true })));
   return d;
 }
 const hidden = Decoration.replace({});
@@ -252,9 +290,22 @@ function build(view: EditorView): DecorationSet {
           case "CodeBlock":
             lines(ref.from, ref.to, "cm-codeblock", "cm-codeblock-first", "cm-codeblock-last");
             break;
-          case "Blockquote":
-            lines(ref.from, ref.to, "cm-quote");
+          case "Blockquote": {
+            const first = doc.lineAt(ref.from);
+            // A quote inside another quote is not a callout of its own.
+            const callout = ref.from === first.from + first.text.search(/\S/) ? parseCallout(first.text) : null;
+            if (!callout) {
+              lines(ref.from, ref.to, "cm-quote");
+              break;
+            }
+            lines(ref.from, ref.to, "cm-quote cm-callout cm-callout-" + callout.style, "cm-callout-first", "cm-callout-last");
+            const from = first.from + callout.markerFrom;
+            const to = first.from + callout.markerTo;
+            if (hide && !active.has(first.number)) {
+              out.push((callout.title ? hidden : Decoration.replace({ widget: new CalloutLabel(calloutName(callout.type)) })).range(from, to));
+            } else out.push(dim.range(from, to));
             break;
+          }
           case "QuoteMark":
             syn(ref.from, Math.min(ref.to + 1, doc.lineAt(ref.from).to));
             break;
@@ -296,6 +347,16 @@ function build(view: EditorView): DecorationSet {
           case "Image": {
             const url = ref.node.getChild("URL");
             const urlText = url ? doc.sliceString(url.from, url.to) : "";
+            const pdf = parsePdfRef(urlText);
+            if (pdf) {
+              // The source shows only while the cursor is inside it, so a floated page does not
+              // vanish (and the text jump) when the cursor merely reaches its line.
+              const inside = state.selection.ranges.some((r) => r.to > ref.from && r.from < ref.to);
+              const alt = doc.sliceString(ref.from, ref.to).match(/^!\[([^\]]*)\]/)?.[1] || "PDF";
+              if (!inside) out.push(Decoration.replace({ widget: pdfWidget(urlText, alt, pdf) }).range(ref.from, ref.to));
+              else out.push(dim.range(ref.from, ref.to));
+              return false;
+            }
             const src = url ? imageSrc(urlText) : null;
             const touched = state.selection.ranges.some((r) => r.to >= ref.from && r.from <= ref.to);
             if (src && !touched) {
@@ -318,9 +379,30 @@ function build(view: EditorView): DecorationSet {
     });
   }
 
+  const eq = equations(doc);
+  for (const c of eq.captions) {
+    const twice = eq.duplicates.has(c.from);
+    out.push(lineDeco("cm-caption" + (twice ? " cm-caption-twice" : "")).range(c.from));
+    syn(c.from, c.textFrom);
+    if (c.number) out.push(Decoration.widget({ widget: new FigureNumber(c.number), side: 1 }).range(c.textFrom));
+    if (c.label) syn(c.label.from, c.label.to);
+  }
+
+  const fn = footnotes(doc);
+  const touches = (from: number, to: number) => state.selection.ranges.some((r) => r.to >= from && r.from <= to);
+  for (const d of fn.defs) {
+    for (let n = doc.lineAt(d.from).number; n <= doc.lineAt(d.to).number; n++) out.push(lineDeco("cm-fndef").range(doc.line(n).from));
+    if (hide && !active.has(doc.lineAt(d.from).number)) out.push(Decoration.replace({ widget: new FootnoteDefWidget(d.number, d.name) }).range(d.from, d.textFrom));
+    else out.push(dim.range(d.from, d.textFrom));
+  }
+  for (const r of fn.refs) {
+    if (!hide || touches(r.from, r.to)) out.push(dim.range(r.from, r.to));
+    else out.push(Decoration.replace({ widget: new FootnoteRefWidget(r.number, r.name, fn.defs.find((d) => d.name === r.name)?.text ?? null) }).range(r.from, r.to));
+  }
+
   // <:highlight:><y> and the other format marks; delimiters hide away from the cursor line.
+  // The styling itself is in `formatStyles`, which has to wrap everything else.
   for (const f of formatsOf(doc)) {
-    if (f.open[1] < f.close[0]) out.push(formatMark(f).range(f.open[1], f.close[0]));
     syn(f.open[0], f.open[1]);
     syn(f.close[0], f.close[1]);
   }
@@ -356,7 +438,26 @@ const plugin = ViewPlugin.fromClass(
   { decorations: (v) => v.decorations },
 );
 
+/** Format marks go in the outer layer, so a spoiler or highlight also wraps rendered math. */
+const formatStyles = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet;
+    constructor(view: EditorView) {
+      this.decorations = this.build(view);
+    }
+    update(u: ViewUpdate) {
+      if (u.docChanged) this.decorations = this.build(u.view);
+    }
+    build(view: EditorView) {
+      const spans = formatsOf(view.state.doc).filter((f) => f.open[1] < f.close[0]);
+      return Decoration.set(spans.map((f) => formatMark(f).range(f.open[1], f.close[0])), true);
+    }
+  },
+  { provide: (p) => EditorView.outerDecorations.of((view) => view.plugin(p)?.decorations ?? Decoration.none) },
+);
+
 export interface Interactions {
+  noteId: string;
   openLink: (title: string, split: boolean) => void;
   openTag: (tag: string) => void;
 }
@@ -380,6 +481,13 @@ export function interactions(h: Interactions): Extension {
         return true;
       }
       const href = el.closest<HTMLElement>("[data-href]")?.dataset.href;
+      const pdf = href ? parsePdfRef(href) : null;
+      if (pdf) {
+        e.preventDefault();
+        const text = el.closest<HTMLElement>("[data-href]")?.textContent || "PDF";
+        useApp.getState().openPdf({ name: pdf.name, title: text, page: pdf.page, noteId: h.noteId });
+        return true;
+      }
       if (href && /^(https?:|mailto:|tel:)/.test(href)) {
         e.preventDefault();
         void openUrl(href);
@@ -390,4 +498,4 @@ export function interactions(h: Interactions): Extension {
   });
 }
 
-export const livePreview: Extension = [plugin, syntaxHighlighting(classHighlighter)];
+export const livePreview: Extension = [plugin, formatStyles, pdfLayout, syntaxHighlighting(classHighlighter)];

@@ -1,6 +1,7 @@
 import { Lock, Pin, Plus, Search, X } from "lucide-react";
 import { Fragment, memo, useEffect, useRef } from "react";
 import { relTime } from "../lib/format";
+import { useRelated } from "../lib/meaning";
 import { confirmEmptyTrash } from "../lib/trash";
 import { noteMenu } from "../lib/noteActions";
 import type { Summary } from "../lib/api";
@@ -70,6 +71,7 @@ export function NoteList() {
   const input = useRef<HTMLInputElement>(null);
   const more = useRef<HTMLDivElement>(null);
   const hasMore = notes.length >= listLimit;
+  const related = useRelated();
 
   // Rows are fetched and rendered a page at a time: the next page loads when the end of the list nears the viewport.
   useEffect(() => {
@@ -100,6 +102,17 @@ export function NoteList() {
           spellCheck={false}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
+            // Results open without taking the keyboard, so Enter is how to move into the one shown.
+            if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              const s = useApp.getState();
+              // With no word match, the best related note is the one meant.
+              const id = (notes.length === 0 && related[0]?.id) || s.panes.find((p) => p.id === s.activePane)?.noteId;
+              if (!id) return;
+              s.openNote(id);
+              document.querySelector<HTMLElement>('.pane.active .cm-content, .pane.active .lockscreen input[type="password"]')?.focus();
+              return;
+            }
             if (e.key === "Escape") {
               setQuery("");
               input.current?.blur();
@@ -123,6 +136,14 @@ export function NoteList() {
         ))}
         {hasMore && <div ref={more} className="list-more" />}
         {notes.length === 0 && <div className="list-empty">{query ? "No matching notes" : "No notes"}</div>}
+        {related.length > 0 && !hasMore && (
+          <>
+            <div className="list-related">Related by meaning</div>
+            {related.map((n) => (
+              <Row key={n.id} n={n} selected={n.id === active} inPane={open.has(n.id)} />
+            ))}
+          </>
+        )}
       </div>
     </section>
   );

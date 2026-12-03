@@ -1,10 +1,12 @@
 import { Columns2, Focus, Info, List, MoreHorizontal, PanelLeft, Pin, Rows2, X } from "lucide-react";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Editor } from "../editor/Editor";
 import { api, type Summary } from "../lib/api";
 import { noteMenu } from "../lib/noteActions";
 import { MAX_PANES, useApp, type Pane } from "../store";
 import { showMenuBelow } from "./ContextMenu";
+
+const PdfViewer = lazy(() => import("./PdfViewer").then((m) => ({ default: m.PdfViewer })));
 
 function PaneHeader({ pane, index, summary }: { pane: Pane; index: number; summary: Summary | null }) {
   const s = useApp();
@@ -23,7 +25,7 @@ function PaneHeader({ pane, index, summary }: { pane: Pane; index: number; summa
         </>
       )}
       <div className="pane-title" data-tauri-drag-region>
-        {summary?.title ?? ""}
+        {pane.pdf?.title ?? summary?.title ?? ""}
       </div>
       {summary && (
         <button
@@ -50,7 +52,7 @@ function PaneHeader({ pane, index, summary }: { pane: Pane; index: number; summa
           </button>
         </>
       )}
-      {multi && (
+      {(multi || pane.pdf) && (
         <button className="icon-btn" title="Close pane (⌘W)" onClick={() => s.closePane(pane.id)}>
           <X size={16} />
         </button>
@@ -82,8 +84,12 @@ function PaneView({ pane, index }: { pane: Pane; index: number }) {
       onMouseDownCapture={() => !active && useApp.getState().focusPane(pane.id)}>
       <PaneHeader pane={pane} index={index} summary={summary} />
       <div className="pane-body">
-        {pane.noteId ? (
-          <Editor key={pane.noteId + ":" + token} noteId={pane.noteId} active={active} />
+        {pane.pdf ? (
+          <Suspense fallback={<div className="pane-empty">Opening…</div>}>
+            <PdfViewer key={pane.pdf.name} paneId={pane.id} pdf={pane.pdf} />
+          </Suspense>
+        ) : pane.noteId ? (
+          <Editor key={pane.noteId + ":" + token} noteId={pane.noteId} active={active} quiet={pane.quiet} />
         ) : (
           <div className="pane-empty">
             <div>No note open</div>

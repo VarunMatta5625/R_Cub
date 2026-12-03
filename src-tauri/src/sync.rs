@@ -7,6 +7,7 @@
 //! Only an explicit tombstone deletes a note; a file that merely vanished is restored from the local copy.
 
 use crate::store::{Meta, OCR_SEP, Result, Store};
+use crate::vault;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
@@ -68,6 +69,8 @@ pub struct Report {
     pub conflicts: usize,
     /// Attachment files that arrived (the OCR worker should read them).
     pub new_attachments: Vec<String>,
+    /// Flashcard progress or PDF marks arrived from another Mac.
+    pub records_changed: bool,
 }
 
 /// Stable 64-bit FNV-1a; the value is persisted, so it must never depend on the Rust version.
@@ -155,6 +158,10 @@ fn apply(store: &Store, f: &NoteFile, expect: Option<&str>) -> Result<bool> {
     }
     let fts = if f.locked { "" } else { f.meta.fts_text(&f.body) };
     Store::write(&tx, &f.id, &f.body, fts, &f.meta, f.locked)?;
+    if f.locked {
+        // Locked on another Mac: earlier readable versions kept here must go too.
+        tx.execute("DELETE FROM versions WHERE note_id=?1", [&f.id])?;
+    }
     tx.execute(
         "UPDATE notes SET pinned=?2, archived=?3, trashed=?4, trashed_at=CASE WHEN ?4 THEN ?6 ELSE NULL END, created_at=?5, updated_at=?6 WHERE id=?1",
         params![f.id, f.pinned, f.archived, f.trashed, f.created_at, f.updated_at],
@@ -235,12 +242,79 @@ fn request_downloads(dir: &Path) {
     }
 }
 
-fn copy_missing(from: &Path, to: &Path, only_new: &mut Vec<String>) {
+const TOMBSTONE: &str = ".deleted";
+
+/// Attachments that were removed on purpose (their note was locked), as noted in either folder.
+/// Copies the markers across and removes the readable file from the shared folder.
+fn share_removals(store: &Store, local: &Path, shared: &Path) -> Result<BTreeSet<String>> {
+    let marked = |dir: &Path| -> BTreeSet<String> {
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok()?.strip_suffix(TOMBSTONE).map(String::from))
+            .collect()
+    };
+    let (here, there) = (marked(local), marked(shared));
+    let all: BTreeSet<String> = here.union(&there).cloned().collect();
+    for name in &all {
+        let marker = format!("{name}{TOMBSTONE}");
+        std::fs::create_dir_all(local).map_err(|e| e.to_string())?;
+        std::fs::write(shared.join(&marker), b"").map_err(|e| e.to_string())?;
+        let _ = std::fs::remove_file(shared.join(name));
+        // The local file goes through the same checks as everywhere else before it is removed.
+        if local.join(name).is_file() {
+            vault::queue_purge(store, name)?;
+        } else {
+            std::fs::write(local.join(&marker), b"").map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(all)
+}
+
+type RecordRow = (String, String, Option<String>, i64);
+
+/// Each Mac writes only its own file of records, so two Macs can never overwrite each other's changes;
+/// everyone reads all the files and the newest value of each record wins.
+fn sync_records(store: &Store, dir: &Path) -> Result<bool> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    request_downloads(dir);
+    let device = match store.kv_get("device_id")? {
+        Some(d) => d,
+        None => {
+            let d = uuid::Uuid::new_v4().to_string();
+            store.kv_set("device_id", &d)?;
+            d
+        }
+    };
+    let own = dir.join(format!("{device}.json"));
+    let mut changed = false;
+    for e in std::fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
+        let path = e.path();
+        if path == own || path.extension().is_none_or(|x| x != "json") {
+            continue;
+        }
+        let Some(rows) = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Vec<RecordRow>>(&b).ok()) else { continue };
+        for (kind, key, value, at) in rows {
+            changed |= store.record_merge(&kind, &key, value.as_deref(), at)?;
+        }
+    }
+    let mine = store.records_all()?;
+    if !mine.is_empty() {
+        let bytes = serde_json::to_vec(&mine).map_err(|e| e.to_string())?;
+        if std::fs::read(&own).ok().as_deref() != Some(&bytes[..]) {
+            write_atomic(&own, &bytes)?;
+        }
+    }
+    Ok(changed)
+}
+
+fn copy_missing(from: &Path, to: &Path, removed: &BTreeSet<String>, only_new: &mut Vec<String>) {
     let _ = std::fs::create_dir_all(to);
     let Ok(entries) = std::fs::read_dir(from) else { return };
     for e in entries.flatten() {
         let name = e.file_name().to_string_lossy().to_string();
-        if name.starts_with('.') || !e.path().is_file() {
+        if name.starts_with('.') || name.ends_with(TOMBSTONE) || removed.contains(&name) || !e.path().is_file() {
             continue;
         }
         let dest = to.join(&name);
@@ -267,8 +341,9 @@ pub fn run(store: &Store, folder: &Path, local_attachments: &Path) -> Result<Rep
     let mut report = Report::default();
     // Pictures first, so every note we write can show its images.
     let mut pushed_files = Vec::new();
-    copy_missing(local_attachments, &att_dir, &mut pushed_files);
-    copy_missing(&att_dir, local_attachments, &mut report.new_attachments);
+    let removed = share_removals(store, local_attachments, &att_dir)?;
+    copy_missing(local_attachments, &att_dir, &removed, &mut pushed_files);
+    copy_missing(&att_dir, local_attachments, &removed, &mut report.new_attachments);
 
     let remote: HashMap<String, String> = std::fs::read_dir(&notes_dir)
         .map_err(|e| e.to_string())?
@@ -380,6 +455,9 @@ pub fn run(store: &Store, folder: &Path, local_attachments: &Path) -> Result<Rep
             }
         }
     }
+    report.records_changed = sync_records(store, &root.join("records"))?;
+    // After the notes and records, so a file is only removed once this Mac has the locked version of its note.
+    vault::sweep(store, local_attachments)?;
     Ok(report)
 }
 
@@ -522,6 +600,66 @@ mod tests {
         let got = b.store.get(&id).unwrap();
         assert!(got.summary.locked && got.body.is_empty());
         assert_eq!(b.store.unlock(&id, "pw").unwrap(), "Secret diary\nthe butler did it");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn locking_removes_the_readable_attachment_everywhere_and_unlocking_restores_it() {
+        let (root, a, b) = setup();
+        let vault = crate::vault::Vault::default();
+        std::fs::write(a.att.join("p.png"), b"picture").unwrap();
+        let mut m = meta("Diary", &[]);
+        m.has_images = true;
+        let id = a.store.create("Diary\n![](att:p.png)", &m).unwrap().summary.id;
+        sync(&root, &a);
+        sync(&root, &b);
+        assert!(b.att.join("p.png").exists());
+
+        vault.lock(&a.store, &a.att, &id, "pw").unwrap();
+        for _ in 0..2 {
+            sync(&root, &a);
+            sync(&root, &b);
+        }
+        sync(&root, &a);
+        for dir in [a.att.clone(), b.att.clone(), root.join("shared/Cub/attachments")] {
+            assert!(!dir.join("p.png").exists(), "readable copy left in {}", dir.display());
+        }
+        assert!(b.store.versions(&id).unwrap().is_empty());
+
+        // Remove the lock on B: both Macs can show the picture again.
+        let bv = crate::vault::Vault::default();
+        bv.remove_lock(&b.store, &b.att, &id, "pw", &m).unwrap();
+        sync(&root, &b);
+        sync(&root, &a);
+        let body = a.store.get(&id).unwrap().body;
+        let name = crate::vault::references(&body).into_iter().next().unwrap();
+        assert!(!crate::vault::is_sealed(&name));
+        assert_eq!(std::fs::read(a.att.join(&name)).unwrap(), b"picture");
+        assert_eq!(std::fs::read(b.att.join(&name)).unwrap(), b"picture");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn records_merge_newest_wins_and_removals_travel() {
+        let (root, a, b) = setup();
+        a.store.record_put("card", "one", Some("a1")).unwrap();
+        b.store.record_put("card", "two", Some("b1")).unwrap();
+        sync(&root, &a);
+        sync(&root, &b);
+        sync(&root, &a);
+        let both = vec![("one".to_string(), "a1".to_string()), ("two".to_string(), "b1".to_string())];
+        assert_eq!(a.store.records("card", "").unwrap(), both);
+        assert_eq!(b.store.records("card", "").unwrap(), both);
+
+        sleep(Duration::from_millis(5));
+        b.store.record_put("card", "one", Some("b2")).unwrap();
+        a.store.record_put("card", "two", None).unwrap();
+        sync(&root, &a);
+        sync(&root, &b);
+        sync(&root, &a);
+        let want = vec![("one".to_string(), "b2".to_string())];
+        assert_eq!(a.store.records("card", "").unwrap(), want);
+        assert_eq!(b.store.records("card", "").unwrap(), want);
         std::fs::remove_dir_all(root).unwrap();
     }
 

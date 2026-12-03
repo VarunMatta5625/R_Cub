@@ -23,4 +23,6 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+      # The app bundles this model, so Cargo needs it even to build the tests.
+      - run: sh scripts/fetch-model.sh
       - run: cargo test --manifest-path src-tauri/Cargo.toml

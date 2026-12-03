@@ -1,5 +1,5 @@
 import { ask } from "@tauri-apps/plugin-dialog";
-import { Archive, CheckSquare, ChevronDown, ChevronRight, FileText, Hash, Lock, Settings, Tag, Trash2 } from "lucide-react";
+import { Archive, CheckSquare, ChevronDown, ChevronRight, FileText, Hash, Layers, Lock, Settings, Tag, Trash2 } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import { flushAll } from "../editor/registry";
 import { api, type ViewKind } from "../lib/api";
@@ -97,6 +97,7 @@ function Item({ kind, icon, label, count }: { kind: ViewKind; icon: ReactNode; l
 export function Sidebar() {
   const counts = useApp((s) => s.counts);
   const pairs = useApp((s) => s.tagPairs);
+  const due = useApp((s) => s.reviewDue);
   const tree = useMemo(() => buildTree(pairs), [pairs]);
   return (
     <aside className="sidebar">
@@ -105,6 +106,16 @@ export function Sidebar() {
         <Item kind="notes" icon={<FileText size={15} />} label="Notes" count={counts.notes} />
         <Item kind="todo" icon={<CheckSquare size={15} />} label="Todo" count={counts.todo} />
         <Item kind="untagged" icon={<Tag size={15} />} label="Untagged" count={counts.untagged} />
+        {due !== null && (
+          <div className="side-item" title="Review flashcards (⌥⌘R)" onClick={() => useApp.getState().set({ modal: { type: "review" } })}>
+            <span className="chev" />
+            <span className="side-icon">
+              <Layers size={15} />
+            </span>
+            <span className="side-label">Review</span>
+            {due > 0 && <span className="side-count">{due}</span>}
+          </div>
+        )}
         {counts.locked > 0 && <Item kind="locked" icon={<Lock size={15} />} label="Locked" count={counts.locked} />}
         <div className="side-heading">Tags</div>
         {tree.length === 0 && <div className="side-hint">Type #tag in a note</div>}

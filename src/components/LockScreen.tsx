@@ -1,12 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
 import { Fingerprint, Lock } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { typingElsewhere } from "../lib/focus";
 
-export function LockScreen({ noteId, title, onUnlock }: { noteId: string; title: string; onUnlock: (pw: string) => Promise<void> }) {
+export function LockScreen({ noteId, title, quiet, onUnlock }: { noteId: string; title: string; quiet?: boolean; onUnlock: (pw: string) => Promise<void> }) {
   const [pw, setPw] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState(false); // password already remembered for Touch ID
+  const [saved, setSaved] = useState<boolean | null>(null); // password already remembered for Touch ID; null until known
+  const field = useRef<HTMLInputElement>(null);
   const [canRemember, setCanRemember] = useState(false);
   const [remember, setRemember] = useState(false);
 
@@ -25,14 +27,21 @@ export function LockScreen({ noteId, title, onUnlock }: { noteId: string; title:
       const has = await invoke<boolean>("bio_has", { id: noteId }).catch(() => false);
       if (!live) return;
       setSaved(!!has);
-      if (has) void touch();
-      else setCanRemember(!!(await invoke<boolean>("bio_available").catch(() => false)));
+      if (!has) setCanRemember(!!(await invoke<boolean>("bio_available").catch(() => false)));
     })();
     return () => {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [noteId]);
+
+  // Reached by typing a search, it takes neither the keyboard nor a Touch ID prompt until opened on purpose.
+  useEffect(() => {
+    if (saved === null || (quiet && typingElsewhere())) return;
+    if (saved) void touch();
+    else field.current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saved, quiet]);
 
   return (
     <form
@@ -58,7 +67,7 @@ export function LockScreen({ noteId, title, onUnlock }: { noteId: string; title:
           <Fingerprint size={15} /> Unlock with Touch ID
         </button>
       )}
-      <input type="password" autoFocus={!saved} placeholder="Password" value={pw} onChange={(e) => setPw(e.target.value)} />
+      <input ref={field} type="password" placeholder="Password" value={pw} onChange={(e) => setPw(e.target.value)} />
       {canRemember && (
         <label className="lock-remember">
           <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} /> Unlock this note with Touch ID next time
