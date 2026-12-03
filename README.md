@@ -15,30 +15,74 @@
 
 Cub is a personal, desktop-only (macOS 12+) app. Notes are plain markdown stored in one local SQLite file. No account, no server, no telemetry, and LaTeX renders offline. Built with Tauri 2, React, CodeMirror 6 and SQLite (FTS5), it ships as a `.app` of about 107 MB, most of it the language model that powers [search by meaning](#search-by-meaning).
 
-> **About the screenshots.** They are the real Cub interface rendered in a browser, with a stand-in for the Rust back end, sample notes and a sample PDF made for the purpose. The native macOS title bar, sidebar vibrancy and right-click menus that the packaged app has are not shown.
+> **About the screenshots.** They show the packaged app running on macOS, filled with sample notes, a sample picture and a sample PDF made for the purpose.
 
 ## Contents
 
+**Start here**
+
+- [Install Cub](#install-cub)
+- [Your first five minutes](#your-first-five-minutes)
 - [What you can use it for](#what-you-can-use-it-for)
-- [Writing](#writing)
-- [Calculations](#calculations)
-- [Math, diagrams and LaTeX](#math-diagrams-and-latex)
-- [Highlights and text marks](#highlights-and-text-marks)
-- [Pictures](#pictures)
-- [PDFs](#pdfs)
-- [Flashcards](#flashcards)
-- [Organising notes](#organising-notes)
-- [Finding things](#finding-things)
-- [Windows, panes and focus](#windows-panes-and-focus)
-- [Privacy and locked notes](#privacy-and-locked-notes)
-- [History, trash and backups](#history-trash-and-backups)
-- [Sync, import and export](#sync-import-and-export)
-- [Appearance and settings](#appearance-and-settings)
-- [Mac integration](#mac-integration)
+
+**Guides**
+
+1. [Write and format](#1-write-and-format)
+2. [Add pictures](#2-add-pictures)
+3. [Organise your notes](#3-organise-your-notes)
+4. [Find things](#4-find-things)
+5. [Work side by side, or with no distractions](#5-work-side-by-side-or-with-no-distractions)
+6. [Write math and draw diagrams](#6-write-math-and-draw-diagrams)
+7. [Calculate and plot](#7-calculate-and-plot)
+8. [Read and annotate PDFs](#8-read-and-annotate-pdfs)
+9. [Study with flashcards](#9-study-with-flashcards)
+10. [Lock private notes](#10-lock-private-notes)
+11. [Keep your notes safe and in step](#11-keep-your-notes-safe-and-in-step)
+12. [Make it yours](#12-make-it-yours)
+
+**Look it up**
+
 - [Keyboard shortcuts](#keyboard-shortcuts)
-- [Build and run](#build-and-run)
-- [How it is built](#how-it-is-built)
 - [Limits and good to know](#limits-and-good-to-know)
+- [For developers](#for-developers)
+
+## Install Cub
+
+There is no ready-made download yet, so you build the app once from this repository. You need macOS 12 or later, [Rust](https://rustup.rs), Node.js and [pnpm](https://pnpm.io). In Terminal, inside the project folder:
+
+```sh
+pnpm install
+sh scripts/fetch-model.sh   # once, before any build or test: downloads the 91 MB search-by-meaning model
+pnpm tauri dev      # development, with hot reload
+pnpm tauri build    # produces src-tauri/target/release/bundle/macos/Cub.app
+```
+
+Copy `Cub.app` to `/Applications` to install it. The app is ad-hoc signed, so on first launch you may need to right-click it and choose Open.
+
+## Your first five minutes
+
+Follow these in order. By the end you have used the parts of Cub you will need every day.
+
+1. **Make a note.** Press **⌘N** and type `# Shopping`. The first line is the note's title. There is no Save button: Cub saves as you type.
+2. **Format as you go.** Type `Buy **fresh** bread`. The word turns bold, and the stars hide once your cursor leaves the line.
+3. **Add a to-do.** Press Return, then **⌘T**, and type `Call the bakery`. Click the checkbox when it is done.
+4. **Tag it.** Click at the end of the bread line, type a space and then `#home/errands`. The tag appears in the sidebar, nested under `home`. A tag can go anywhere in a note.
+5. **Link another note.** After the tag, type a space and `[[Recipes]]`, then ⌘-click the link. The note does not exist yet, so Cub creates it.
+6. **Find it again.** Press **⌘F** and type `bread`. Or press **⌘J**, start typing a title, choose the note with ↑ ↓ and press Return.
+7. **See what links here.** Open Recipes again and press **⇧⌘I**. Shopping is listed under Backlinks; the same panel holds the outline and earlier versions.
+
+<p align="center">
+  <img src="docs/screenshots/hero-light.png" alt="The Cub window: sidebar with tags, note list, editor and Info panel">
+</p>
+
+| Part of the window | What it is for |
+| --- | --- |
+| **Sidebar** (left) | Views such as Notes and Todo, your tags, Archive, Trash and Settings. Hide it with ⌥⌘S |
+| **Note list** | The notes in the chosen view, with the search box above. Hide it with ⌥⌘L |
+| **Editor** | The note you are writing. Split it into up to four panes with `⌘\` |
+| **Info panel** (right, ⇧⌘I) | Word count, outline, backlinks and history |
+
+Prefer the mouse? Formatting commands are in the **Format** menu, and right-clicking a note lists what you can do with it.
 
 ## What you can use it for
 
@@ -59,15 +103,13 @@ Cub is a personal, desktop-only (macOS 12+) app. Notes are plain markdown stored
 | **Screenshot and receipt box** | Paste pictures, then search for the words inside them |
 | **Snippet library** | Fenced code in many languages, instant search, Copy Markdown |
 
-## Writing
+## 1. Write and format
+
+Type ordinary markdown, or use the Format menu. Either way the note stays plain text.
 
 ### Live-preview markdown
 
 Cub hides markdown syntax and shows the result as you type. The marks reappear on the line your cursor is on, so the file stays plain markdown. The hiding can be turned off in Settings.
-
-<p align="center">
-  <img src="docs/screenshots/hero-light.png" alt="Light mode with the Info panel open: outline, backlinks and history">
-</p>
 
 | Element | Details |
 | --- | --- |
@@ -93,6 +135,29 @@ Cub hides markdown syntax and shows the result as you type. The marks reappear o
   <img src="docs/screenshots/writing.png" alt="A lecture note with a footnote preview, a definition callout, a table grid and an embedded section of another note with a numbered equation">
 </p>
 
+### Highlights and text marks
+
+<p align="center">
+  <img src="docs/screenshots/marks.png" alt="Highlights, coloured text, underline, superscript, keycaps, small caps, a spoiler and a chemical structure">
+</p>
+
+Select some text and press **⇧⌘H** to highlight it or **⌘U** to underline it; the Format menu has the rest. You can also type a mark yourself: wrap text in it, optionally followed by a colour in angle brackets. Marks can be nested and can hold math, so `<?$E = mc^2$?>` blurs a formula.
+
+| Syntax | Result |
+| --- | --- |
+| `<:text:><y>` | Highlight (yellow if no colour is given) |
+| `<;text;><r>` | Coloured text (red if no colour is given) |
+| `<+text+>` or `<+text+><b>` | Underline, optionally coloured |
+| `<^x^>` | Superscript |
+| `<,x,>` | Subscript |
+| `<?text?>` | Spoiler, blurred until hovered |
+| `<=K=>` | Keycap |
+| `<!text!>` | Small caps |
+
+**Ten colours:** `y` yellow, `o` orange, `r` red, `p` pink, `u` purple, `b` blue, `c` cyan, `g` green, `n` brown, `k` gray. Add `1` (light), `2` (normal) or `3` (dark), for example `<y3>`.
+
+The Format menu has Highlight and Text Color submenus, Lighter Shade, Darker Shade and the other marks. Using the same command again removes the mark.
+
 ### Tables
 
 A table shows as a grid. Insert one from Format → Insert Table, or type it as markdown.
@@ -108,6 +173,8 @@ A table shows as a grid. Insert one from Format → Insert Table, or type it as 
 The note always holds a normal pipe table, so it stays readable elsewhere. A `|` typed in a cell is saved as `\|`. Inside math it is left alone, so `$|x|$` and `$P(A|B)$` work as written. Tables inside quotes or callouts stay as text.
 
 ### Callouts
+
+Start a quote with a type in brackets to turn it into a box:
 
 ```markdown
 > [!theorem] Pythagoras
@@ -132,6 +199,8 @@ Format → Insert Footnote adds both parts and puts the cursor where you type th
 
 ### Embeds
 
+Show one note inside another without copying it:
+
 ```markdown
 ![[Waves]]
 ![[Waves#Wave speed]]
@@ -145,69 +214,152 @@ Equation numbers, footnotes and calculator names are those of the note being sho
 
 File → New Note from Template… (⌃⌘N) starts a note from **Lecture**, **Lab report**, **Meeting** or one of your own. `{{title}}` (asked for when you choose), `{{date}}` and `{{time}}` are filled in. To make your own, write a note and choose File → Save Note as Template…. Your templates are synced and backed up. They hold text only, and a locked note cannot become one. ⌘⌫ in the list deletes one of yours.
 
-## Calculations
+## 2. Add pictures
 
-Put lines in a `calc` block (Format → Math and Diagrams → Calculation Block):
-
-````markdown
-```calc
-u = 3 m/s
-a = 9.8 m/s^2
-t = 2 s
-v = u + a*t =
-```
-````
-
-A line ending in `=` shows its working: the formula, then the values put into it, then the result (22.6 m/s here). The block shows as typeset math while the cursor is elsewhere, and follows every change to its inputs. The results are not written into your text.
-
-| Rule | Meaning |
-| --- | --- |
-| A unit goes **straight after a number** | `5 km`, `9.8 m/s^2`, `4186 J/(kg K)`. Join units with `/`, `*` or a space |
-| A name on its own is a variable or constant | A missing definition is an error, never silently read as a unit |
-| Multiply a number by a variable with `*` | `0.5*m*v^2`; `3 m` means three metres even if `m` is also your variable, and a warning says so |
-| Convert with `to` | `5 km to miles =`, `90 km/h to m/s =`, `E = h * 5e14 Hz to J =` |
-| Names carry down the note | A later block can use anything defined above it |
-| Comments | `# text` on its own line or after a line |
-
-**Constants:** `pi`, `e`, `g`, `c`, `h`, `hbar`, `k` or `k_B`, `G`, `q_e`, `m_e`, `m_p`, `N_A`, `R`, `epsilon_0`, `mu_0`, `sigma`. Your own definition of a name replaces the constant. After a number, `g` and `h` mean grams and hours.
-
-**Functions:** `sqrt`, `cbrt`, `nthRoot`, `abs`, `exp`, `log`, `log10`, `log2`, `ln`, trigonometric and hyperbolic functions, `min`, `max`, `mean`, `sum`, `round`, `floor`, `ceil`, `factorial`.
-
-Settings choose the number of significant figures and whether to always use powers of ten. Cub does arithmetic with units; it does not solve equations for an unknown or do algebra. Units that do not match show an error under the block.
-
-### Plots with sliders
+Paste or drag an image into a note. It is copied into Cub's own attachments folder.
 
 <p align="center">
-  <img src="docs/screenshots/calc-plot.png" alt="Calculator working for a pendulum period, with a plot below that uses it and has an amplitude slider">
+  <img src="docs/screenshots/images.png" alt="Cropping a pasted whiteboard picture">
 </p>
 
-Format → Math and Diagrams → Plot with Sliders, or type a `plot` block:
-
-````markdown
-```plot
-A = slider(0, 5, 2)
-w = slider(0.5, 10, 2)
-y = A * sin(w * x)
-x: -10 .. 10
-```
-````
-
-| Line | Meaning |
+| Do this | How |
 | --- | --- |
-| `A = slider(min, max, start, step)` | A slider; start (default the middle) and step may be left out |
-| `y = …` | A curve. Anything that depends on the horizontal variable is drawn, as is any name `y`, `y2`, `y_a`. Up to six |
-| `x: -10 .. 10` | The horizontal variable and its range. Any name works: `t: 0 s .. 4` |
-| `y: -5 .. 5` | Fixes the vertical range; otherwise it fits the curves and widens as sliders push them. A unit written here, as in `y: -0.2 m .. 0.2 m`, is the unit the axis is shown in |
-| `xlabel: …`, `ylabel: …` | Axis titles |
-| `# …` | Comment |
+| Resize | Drag the corner handle, or right-click: Small (240 px), Medium (400 px), Large (560 px), Fit to Width |
+| Move | Drag the picture to another paragraph, or into another pane |
+| Crop | Right-click → Crop…, then drag a box and adjust its corners. The original file is kept until you lock the note |
+| Copy the text in it | Right-click → Copy Text from Image |
+| Put the text in the note | Right-click → Insert Text Below |
+| Search the text in it | Automatic: just search |
+| Add a caption | Right-click → Add Caption, on a picture that has a line to itself |
 
-Expressions follow the calculator's rules (see [Calculations](#calculations)): the same units, constants and functions, and a plot can use names from `calc` blocks above it. A unit written on one number of a slider or range applies to the rest of it.
+A caption is a line starting `^ ` directly under the picture. It can contain math. Add `\label{fig:name}` to number it ("Figure 1"), and write `\ref{fig:name}` anywhere to show that number; point at it for the caption and click to jump. Only labelled figures are numbered, as with equations.
 
-On the plot, drag to pan, pinch or use **−** and **+** to zoom, and point to read values. Scrolling still scrolls the note. **Reset** returns to what the block says; **Save values** writes the slider positions into it (undo works). Export and print show a still picture of what is on screen. Slider positions and zoom that are not saved last until you quit, and start again if you edit the block.
+Text recognition uses Apple's Vision framework in the background, detects the language itself, and also reads images added before. A chosen width is saved in plain markdown as `![alt|300](...)`. Web images (`![](https://...)`) are shown and can be resized and moved, but not cropped or read.
 
-Only curves of one variable are drawn: no parametric, polar, data points or 3D (for fixed figures of those, use pgfplots below).
+## 3. Organise your notes
 
-## Math, diagrams and LaTeX
+There are no folders to manage. Tags group notes, links connect them, and the sidebar does the rest.
+
+### Tags
+
+- Write `#tag` anywhere in a note. `#work/atlas` nests, and `#reading list#` makes a multi-word tag.
+- The sidebar builds the tag tree with note counts.
+- Right-click a tag to **rename** or **delete** it across every note. The notes are kept.
+- A new note created while viewing a tag is tagged with it.
+- ⌘-click a tag in a note to show its notes.
+
+### Links
+
+- `[[Note title]]` links notes, and `[[Note title|shown text]]` changes what is displayed.
+- ⌘-click follows a link (⌥⌘-click opens it in a split). If the note does not exist yet, it is created.
+- **Backlinks** in the Info panel list every note that links here.
+
+### Views and note actions
+
+The sidebar has **Notes**, **Todo** (every note with an open task), **Untagged**, **Locked** (when you have any), your tags, **Archive** and **Trash**. Pinned notes stay on top.
+
+Right-click a note, or use the **⋯** button, for: Pin, Open in Split, Focus Mode, Attach PDF, Info, Archive, Lock or Remove Lock, Duplicate, Save as Note Template, Export as Markdown, Export as HTML, Print / Save as PDF, Copy Markdown and Move to Trash.
+
+<p align="center">
+  <img src="docs/screenshots/menu.png" alt="The right-click menu of a note in the list">
+</p>
+
+### Daily note
+
+⇧⌘D opens today's note, titled `YYYY-MM-DD` and tagged `#daily`, creating it if needed.
+
+### Info panel
+
+⇧⌘I shows word count, characters, reading time, created and modified dates, a clickable **outline** of headings, backlinks and version history.
+
+<p align="center">
+  <img src="docs/screenshots/inspector.png" alt="Info panel in dark mode with outline, backlinks and history">
+</p>
+
+## 4. Find things
+
+Use **⌘F** to search for words, and **⌘J** to jump straight to a note.
+
+### Search
+
+⌘F searches the view you are in. Results are ranked, titles count for more, matches are highlighted, and text inside pictures and PDFs is included.
+
+<p align="center">
+  <img src="docs/screenshots/search.png" alt="Search results with highlighted matches">
+</p>
+
+| Type | To find |
+| --- | --- |
+| `atlas` | Words starting with "atlas" (accents are ignored) |
+| `"design review"` | That exact phrase |
+| `atlas -draft` | "atlas" but not "draft" (needs at least one word to include) |
+| `#work` | Notes tagged `work` or anything under it |
+| `@title atlas` | Matches in titles only |
+| `@todo` | Notes with open tasks |
+| `@untagged` | Notes with no tags |
+| `@images` | Notes with pictures |
+| `@pinned` | Pinned notes |
+| `@locked` | Locked notes |
+
+The top result is shown as you type, while the keyboard stays in the search box. Press Return to move into the note.
+
+Operators combine, for example `#work @todo budget`.
+
+A very long note, such as one holding a whole textbook PDF, shows a short excerpt around the first match.
+
+### Search by meaning
+
+A moment after you stop typing, a second list, **Related by meaning**, appears under the word results: up to five notes that say what you asked for in other words, each with the passage that matched. So "how plants make food" can find a note about photosynthesis. A small language model inside the app (all-MiniLM-L6-v2) does this on your Mac; nothing is sent anywhere. It reads the same text as word search, including words recognised in pictures and PDFs, never reads locked or trashed notes, and can be turned off in Settings. It works best in English. Searches with quotes, `-exclusions` or `@title` show word results only. `#tag` and `@` filters such as `@todo` narrow both lists. With no word match, Return opens the first related note.
+
+<p align="center">
+  <img src="docs/screenshots/related.png" alt="A search with no word match, listing related notes by meaning with the passage that matched">
+</p>
+
+In the picture, no note contains all the words typed. The first two results are on the subject; the third is a loose one (see [Limits](#limits-and-good-to-know)).
+
+Notes are read in the background after you write them, on two processor cores. A very large document takes a few minutes the first time (a 1278-page textbook: about 1.5 minutes with Cub in front, 4.5 in the background). Only changed passages are read again. The index stays on this Mac and is not synced.
+
+### Open Quickly
+
+⌘J jumps to any note, including archived ones. It matches words in a note's text as well as its title, and lists pinned notes first, so check the highlighted title before you press Return. ⌘Return opens the note in a split.
+
+<p align="center">
+  <img src="docs/screenshots/quick-open.png" alt="Quick open palette filtering notes as you type">
+</p>
+
+## 5. Work side by side, or with no distractions
+
+### Split panes
+
+Open up to **four** notes at once with `⌘\`. Drag a divider to resize, double-click it to even the sizes out, and switch between side-by-side and stacked with `⇧⌘\`. ⌘-click a note in the list to open it in a split. The layout is remembered.
+
+<p align="center">
+  <img src="docs/screenshots/split.png" alt="Two notes open side by side">
+</p>
+
+The sidebar and note list can be hidden (⌥⌘S, ⌥⌘L) or dragged wider.
+
+### Focus mode
+
+⇧⌘F hides everything but the page, in the style of iA Writer. Esc leaves.
+
+- Highlight the current **sentence**, **paragraph**, or nothing.
+- **Typewriter scrolling** keeps the line you are writing in the middle.
+- **Syntax highlighting** colours nouns, verbs, adjectives, adverbs and conjunctions (English).
+- Word count, reading time and **words added this session**.
+- Its own font if you like, and controls that fade away while you type.
+
+<p align="center">
+  <img src="docs/screenshots/focus.png" alt="Focus mode highlighting a single sentence">
+</p>
+
+## 6. Write math and draw diagrams
+
+Try this first:
+
+1. In a sentence, type `$E = mc^2$`. It turns into math when the cursor moves away.
+2. On an empty line, type `$$ \int_0^1 x^2 \, dx = \tfrac13 $$` for a centred equation.
+3. Press **⇧⌘T**, search for "flowchart" and press Return to insert a ready-made diagram. Change its labels and watch the preview.
 
 <p align="center">
   <img src="docs/screenshots/latex.png" alt="A physics note with inline math, aligned equations, a damped wave plot and a circuit diagram">
@@ -292,54 +444,82 @@ Labels inside whole documents and drawings are left to TeX.
 
 The Format menu also has Inline Math, LaTeX Block (wraps the selection), and one-click starters for a TikZ drawing, plot, commutative diagram, circuit and chemical structure.
 
-## Highlights and text marks
+## 7. Calculate and plot
+
+Let a note do your arithmetic, with units, and draw the result.
+
+### Calculations
+
+1. Choose Format → Math and Diagrams → **Calculation Block**.
+2. Type one definition per line.
+3. End a line with `=` to see it worked out, then move the cursor out of the block.
+
+For example:
+
+````markdown
+```calc
+u = 3 m/s
+a = 9.8 m/s^2
+t = 2 s
+v = u + a*t =
+```
+````
+
+A line ending in `=` shows its working: the formula, then the values put into it, then the result (22.6 m/s here). The block shows as typeset math while the cursor is elsewhere, and follows every change to its inputs. The results are not written into your text.
+
+| Rule | Meaning |
+| --- | --- |
+| A unit goes **straight after a number** | `5 km`, `9.8 m/s^2`, `4186 J/(kg K)`. Join units with `/`, `*` or a space |
+| A name on its own is a variable or constant | A missing definition is an error, never silently read as a unit |
+| Multiply a number by a variable with `*` | `0.5*m*v^2`; `3 m` means three metres even if `m` is also your variable, and a warning says so |
+| Convert with `to` | `5 km to miles =`, `90 km/h to m/s =`, `E = h * 5e14 Hz to J =` |
+| Names carry down the note | A later block can use anything defined above it |
+| Comments | `# text` on its own line or after a line |
+
+**Constants:** `pi`, `e`, `g`, `c`, `h`, `hbar`, `k` or `k_B`, `G`, `q_e`, `m_e`, `m_p`, `N_A`, `R`, `epsilon_0`, `mu_0`, `sigma`. Your own definition of a name replaces the constant. After a number, `g` and `h` mean grams and hours.
+
+**Functions:** `sqrt`, `cbrt`, `nthRoot`, `abs`, `exp`, `log`, `log10`, `log2`, `ln`, trigonometric and hyperbolic functions, `min`, `max`, `mean`, `sum`, `round`, `floor`, `ceil`, `factorial`.
+
+Settings choose the number of significant figures and whether to always use powers of ten. Cub does arithmetic with units; it does not solve equations for an unknown or do algebra. Units that do not match show an error under the block.
+
+### Plots with sliders
 
 <p align="center">
-  <img src="docs/screenshots/marks.png" alt="Highlights, coloured text, underline, superscript, keycaps, small caps, a spoiler and a chemical structure">
+  <img src="docs/screenshots/calc-plot.png" alt="Calculator working for a pendulum period, with a plot below that uses it and has an amplitude slider">
 </p>
 
-Wrap text in a mark, optionally followed by a colour in angle brackets. Marks can be nested and can hold math, so `<?$E = mc^2$?>` blurs a formula.
+Choose Format → Math and Diagrams → **Plot with Sliders**, or type a `plot` block, then drag a slider and watch the curve follow:
 
-| Syntax | Result |
+````markdown
+```plot
+A = slider(0, 5, 2)
+w = slider(0.5, 10, 2)
+y = A * sin(w * x)
+x: -10 .. 10
+```
+````
+
+| Line | Meaning |
 | --- | --- |
-| `<:text:><y>` | Highlight (yellow if no colour is given) |
-| `<;text;><r>` | Coloured text (red if no colour is given) |
-| `<+text+>` or `<+text+><b>` | Underline, optionally coloured |
-| `<^x^>` | Superscript |
-| `<,x,>` | Subscript |
-| `<?text?>` | Spoiler, blurred until hovered |
-| `<=K=>` | Keycap |
-| `<!text!>` | Small caps |
+| `A = slider(min, max, start, step)` | A slider; start (default the middle) and step may be left out |
+| `y = …` | A curve. Anything that depends on the horizontal variable is drawn, as is any name `y`, `y2`, `y_a`. Up to six |
+| `x: -10 .. 10` | The horizontal variable and its range. Any name works: `t: 0 s .. 4` |
+| `y: -5 .. 5` | Fixes the vertical range; otherwise it fits the curves and widens as sliders push them. A unit written here, as in `y: -0.2 m .. 0.2 m`, is the unit the axis is shown in |
+| `xlabel: …`, `ylabel: …` | Axis titles |
+| `# …` | Comment |
 
-**Ten colours:** `y` yellow, `o` orange, `r` red, `p` pink, `u` purple, `b` blue, `c` cyan, `g` green, `n` brown, `k` gray. Add `1` (light), `2` (normal) or `3` (dark), for example `<y3>`.
+Expressions follow the calculator's rules (see [Calculations](#calculations)): the same units, constants and functions, and a plot can use names from `calc` blocks above it. A unit written on one number of a slider or range applies to the rest of it.
 
-You do not need to type them: ⇧⌘H highlights, ⌘U underlines, and the Format menu has Highlight and Text Color submenus, Lighter Shade, Darker Shade and the other marks. Using the same command again removes the mark.
+On the plot, drag to pan, pinch or use **−** and **+** to zoom, and point to read values. Scrolling still scrolls the note. **Reset** returns to what the block says; **Save values** writes the slider positions into it (undo works). Export and print show a still picture of what is on screen. Slider positions and zoom that are not saved last until you quit, and start again if you edit the block.
 
-## Pictures
+Only curves of one variable are drawn: no parametric, polar, data points or 3D (for fixed figures of those, use pgfplots below).
 
-Paste or drag an image into a note. It is copied into Cub's own attachments folder.
+## 8. Read and annotate PDFs
 
-<p align="center">
-  <img src="docs/screenshots/images.png" alt="Cropping a pasted whiteboard picture">
-</p>
-
-| Do this | How |
-| --- | --- |
-| Resize | Drag the corner handle, or right-click: Small (240 px), Medium (400 px), Large (560 px), Fit to Width |
-| Move | Drag the picture to another paragraph, or into another pane |
-| Crop | Right-click → Crop…, then drag a box and adjust its corners. The original file is kept until you lock the note |
-| Copy the text in it | Right-click → Copy Text from Image |
-| Put the text in the note | Right-click → Insert Text Below |
-| Search the text in it | Automatic: just search |
-| Add a caption | Right-click → Add Caption, on a picture that has a line to itself |
-
-A caption is a line starting `^ ` directly under the picture. It can contain math. Add `\label{fig:name}` to number it ("Figure 1"), and write `\ref{fig:name}` anywhere to show that number; point at it for the caption and click to jump. Only labelled figures are numbered, as with equations.
-
-Text recognition uses Apple's Vision framework in the background, detects the language itself, and also reads images added before. A chosen width is saved in plain markdown as `![alt|300](...)`. Web images (`![](https://...)`) are shown and can be resized and moved, but not cropped or read.
-
-## PDFs
-
-Drag or paste a PDF into a note, or use File → **Attach PDF…** (also in the note's ⋯ menu). A new PDF shows its first page.
+1. **Attach it:** drag or paste a PDF into a note, or use File → **Attach PDF…** (also in the note's ⋯ menu). A new PDF shows its first page.
+2. **Open it:** click the page to read the whole PDF beside your note.
+3. **Mark it:** select a sentence and press **H** to highlight it.
+4. **Keep what matters:** press **Quote** to put the highlighted text in your note, with a link back to its page.
 
 <p align="center">
   <img src="docs/screenshots/pdf.png" alt="A PDF page with text wrapped beside it in a note, and the viewer pane with thumbnails, annotation tools and a highlighted sentence">
@@ -381,15 +561,15 @@ There is no freehand drawing.
 - **Snip**: drag over part of a page to add it to the note as a picture.
 - **Insert pages**: tick thumbnails and insert just those pages.
 
-### Search
+### Searching inside PDFs
 
 The selectable text of every PDF is searchable with ⌘F in the note list. Open the PDF while a search is active and it jumps to the first matching page. Scanned PDFs can be viewed and annotated but their pages are not read.
 
-## Flashcards
+## 9. Study with flashcards
 
 Cards come from your notes, and **only from notes tagged `#flashcards`**. Nothing else ever becomes a card.
 
-### Setting up
+### Make your first cards
 
 1. Add `#flashcards` anywhere in a note. Use `#flashcards/physics` to put its cards in a deck called "physics".
 2. Write cards in either form, one per line:
@@ -427,118 +607,14 @@ The sidebar shows how many cards are due. Daily limits (20 new, 200 reviews by d
 
 Progress is stored in the database, synced and backed up. It survives edits to the answer or the question; changing both makes a new card. Archived notes still count; trashed and locked notes do not.
 
-## Organising notes
+## 10. Lock private notes
 
-### Tags
+1. Right-click a note (or use **⋯**) and choose **Lock**.
+2. Type a password of at least four characters. **There is no password recovery.**
+3. Leave the note. Opening it again asks for the password.
+4. To undo it, choose **Remove Lock** from the same menu.
 
-- Write `#tag` anywhere in a note. `#work/atlas` nests, and `#reading list#` makes a multi-word tag.
-- The sidebar builds the tag tree with note counts.
-- Right-click a tag to **rename** or **delete** it across every note. The notes are kept.
-- A new note created while viewing a tag is tagged with it.
-- ⌘-click a tag in a note to show its notes.
-
-### Links
-
-- `[[Note title]]` links notes, and `[[Note title|shown text]]` changes what is displayed.
-- ⌘-click follows a link (⌥⌘-click opens it in a split). If the note does not exist yet, it is created.
-- **Backlinks** in the Info panel list every note that links here.
-
-### Views and note actions
-
-The sidebar has **Notes**, **Todo** (every note with an open task), **Untagged**, **Locked** (when you have any), your tags, **Archive** and **Trash**. Pinned notes stay on top.
-
-Right-click a note, or use the **⋯** button, for: Pin, Open in Split, Focus Mode, Attach PDF, Info, Archive, Lock or Remove Lock, Duplicate, Save as Note Template, Export as Markdown, Export as HTML, Print / Save as PDF, Copy Markdown and Move to Trash.
-
-### Daily note
-
-⇧⌘D opens today's note, titled `YYYY-MM-DD` and tagged `#daily`, creating it if needed.
-
-### Info panel
-
-⇧⌘I shows word count, characters, reading time, created and modified dates, a clickable **outline** of headings, backlinks and version history.
-
-<p align="center">
-  <img src="docs/screenshots/inspector.png" alt="Info panel in dark mode with outline, backlinks and history">
-</p>
-
-## Finding things
-
-### Search
-
-⌘F searches the view you are in. Results are ranked, titles count for more, matches are highlighted, and text inside pictures and PDFs is included.
-
-<p align="center">
-  <img src="docs/screenshots/search.png" alt="Search results with highlighted matches">
-</p>
-
-| Type | To find |
-| --- | --- |
-| `atlas` | Words starting with "atlas" (accents are ignored) |
-| `"design review"` | That exact phrase |
-| `atlas -draft` | "atlas" but not "draft" (needs at least one word to include) |
-| `#work` | Notes tagged `work` or anything under it |
-| `@title atlas` | Matches in titles only |
-| `@todo` | Notes with open tasks |
-| `@untagged` | Notes with no tags |
-| `@images` | Notes with pictures |
-| `@pinned` | Pinned notes |
-| `@locked` | Locked notes |
-
-The top result is shown as you type, while the keyboard stays in the search box. Press Return to move into the note.
-
-Operators combine, for example `#work @todo budget`.
-
-A very long note, such as one holding a whole textbook PDF, shows a short excerpt around the first match.
-
-### Search by meaning
-
-A moment after you stop typing, a second list, **Related by meaning**, appears under the word results: up to five notes that say what you asked for in other words, each with the passage that matched. So "how plants make food" can find a note about photosynthesis. A small language model inside the app (all-MiniLM-L6-v2) does this on your Mac; nothing is sent anywhere. It reads the same text as word search, including words recognised in pictures and PDFs, never reads locked or trashed notes, and can be turned off in Settings. It works best in English. Searches with quotes, `-exclusions` or `@title` show word results only. `#tag` and `@` filters such as `@todo` narrow both lists. With no word match, Return opens the first related note.
-
-<p align="center">
-  <img src="docs/screenshots/related.png" alt="A search with no word match, listing related notes by meaning with the passage that matched">
-</p>
-
-In the picture, no note contains all the words typed. The first two results are on the subject; the third is a loose one (see [Limits](#limits-and-good-to-know)).
-
-Notes are read in the background after you write them, on two processor cores. A very large document takes a few minutes the first time (a 1278-page textbook: about 1.5 minutes with Cub in front, 4.5 in the background). Only changed passages are read again. The index stays on this Mac and is not synced.
-
-### Open Quickly
-
-⌘J jumps to any note, including archived ones. Return opens it, ⌘Return opens it in a split.
-
-<p align="center">
-  <img src="docs/screenshots/quick-open.png" alt="Quick open palette filtering notes as you type">
-</p>
-
-## Windows, panes and focus
-
-### Split panes
-
-Open up to **four** notes at once with `⌘\`. Drag a divider to resize, double-click it to even the sizes out, and switch between side-by-side and stacked with `⇧⌘\`. ⌘-click a note in the list to open it in a split. The layout is remembered.
-
-<p align="center">
-  <img src="docs/screenshots/split.png" alt="Two notes open side by side">
-</p>
-
-The sidebar and note list can be hidden (⌥⌘S, ⌥⌘L) or dragged wider.
-
-### Focus mode
-
-⇧⌘F hides everything but the page, in the style of iA Writer. Esc leaves.
-
-- Highlight the current **sentence**, **paragraph**, or nothing.
-- **Typewriter scrolling** keeps the line you are writing in the middle.
-- **Syntax highlighting** colours nouns, verbs, adjectives, adverbs and conjunctions (English).
-- Word count, reading time and **words added this session**.
-- Its own font if you like, and controls that fade away while you type.
-
-<p align="center">
-  <img src="docs/screenshots/focus.png" alt="Focus mode highlighting a single sentence">
-</p>
-
-## Privacy and locked notes
-
-Lock any note with a password of at least four characters (Argon2id key derivation, AES-256-GCM encryption). The text is encrypted on disk and in sync, left out of search, and its earlier versions are deleted. Pictures and files the note no longer shows, such as the original of a cropped picture, are **permanently deleted**, unless another unlocked note uses them. A password is asked again after you leave the note. **There is no password recovery.**
+A lock uses Argon2id key derivation and AES-256-GCM encryption. The text is encrypted on disk and in sync, left out of search, and its earlier versions are deleted. Pictures and files the note no longer shows, such as the original of a cropped picture, are **permanently deleted**, unless another unlocked note uses them.
 
 Opt in to **Touch ID** and the password is kept in your login keychain, released only after the Touch ID or Mac password prompt.
 
@@ -557,18 +633,21 @@ Pictures and PDFs in a locked note are encrypted too, together with their annota
 
 Everything lives on your Mac. Cub makes no accounts and sends no analytics. It reaches the network only to show a web image you linked, and links you ⌘-click open in your browser.
 
-## History, trash and backups
+## 11. Keep your notes safe and in step
+
+### History, trash and backups
 
 - **Version history**: while you edit, an earlier copy is kept at most every five minutes, up to 100 per note. Preview one in the Info panel and restore it.
 - **Trash**: restore notes or delete them forever. Notes older than 30 days in the Trash are removed when Cub starts.
 - **Automatic backups**: one copy of the database per day, the newest seven kept in `backups/`.
 - **Manual backup**: Settings → Back up database. The attached pictures and PDFs are copied to a folder beside it. Automatic backups hold the database only.
 
-## Sync, import and export
-
 ### Sync between Macs
 
-Choose a folder in Settings (iCloud Drive, Dropbox, Syncthing and so on). Cub writes one JSON file per note plus the attachments into a `Cub` folder there; the database itself is never synced.
+1. On the first Mac, open Settings (⌘,) → **Choose folder…** and pick a folder that is already shared between your Macs (iCloud Drive, Dropbox, Syncthing and so on).
+2. On the other Mac, choose the same folder.
+
+Cub writes one JSON file per note plus the attachments into a `Cub` folder there; the database itself is never synced.
 
 - Runs at launch, when the window regains focus, shortly after edits and every five minutes, or on demand with **Sync now**.
 - If a note was edited on two Macs, **both versions are kept**: the older becomes a "conflict copy".
@@ -588,7 +667,9 @@ Choose a folder in Settings (iCloud Drive, Dropbox, Syncthing and so on). Cub wr
 | Copy Markdown | The note on your clipboard |
 | Export all as Markdown… | A folder of `.md` files plus `attachments/` (locked and trashed notes are skipped) |
 
-## Appearance and settings
+## 12. Make it yours
+
+Open Settings with **⌘,**.
 
 **Seven themes**: Light, Paper, Graphite, Midnight, Solarized Dark, Nord and Ink (OLED). Pick one for light and one for dark, or let Cub follow the system.
 
@@ -613,7 +694,7 @@ Choose a folder in Settings (iCloud Drive, Dropbox, Syncthing and so on). Cub wr
   <img src="docs/screenshots/settings-data.png" alt="Settings: sync, data and shortcuts" width="32%">
 </p>
 
-## Mac integration
+### Mac integration
 
 - Native menu bar and right-click menus, sidebar vibrancy, traffic lights in the title bar.
 - **Quick note from any app**: ⇧⌘Space brings Cub forward with a new note.
@@ -622,6 +703,8 @@ Choose a folder in Settings (iCloud Drive, Dropbox, Syncthing and so on). Cub wr
 - Touch ID, Keychain and Vision text recognition.
 
 ## Keyboard shortcuts
+
+
 
 ### Notes and windows
 
@@ -673,18 +756,22 @@ Choose a folder in Settings (iCloud Drive, Dropbox, Syncthing and so on). Cub wr
 | Select next occurrence | ⌘D |
 | Move line up or down | ⌥↑ / ⌥↓ |
 
-## Build and run
+## Limits and good to know
 
-Requirements: macOS 12+, [Rust](https://rustup.rs), Node.js and [pnpm](https://pnpm.io).
+- Cub is for Macs only. There is no iPhone, iPad, Windows or web version, and no shared editing.
+- Only the TeX packages bundled with the app are available. The engine has no non-Latin fonts: accents and common symbols are transliterated, and other scripts will not typeset correctly in figures.
+- Text recognition depends on Apple Vision working on your Mac.
+- Search by meaning finds the right note more reliably than the right passage in a very long document, and sometimes lists a loosely related note. While loaded, its model takes the app from about 60 MB of memory to 240 MB.
+- Some PDFs give up their text with words run together, and word search can then miss those words.
+- Password-protected PDFs are not supported.
+- While the cursor is inside a math or calc block, a click further down can land a line off; clicking again corrects it.
+- The floating PDF layouts rely on an internal part of CodeMirror; after upgrading it, check that scrolling past a floating page does not jump.
+- Quit with ⌘Q so pending edits are saved.
+- Automatic daily backups do not include pictures or PDFs. Use the manual backup, or back up the data folder.
 
-```sh
-pnpm install
-sh scripts/fetch-model.sh   # once, before any build or test: downloads the 91 MB search-by-meaning model
-pnpm tauri dev      # development, with hot reload
-pnpm tauri build    # produces src-tauri/target/release/bundle/macos/Cub.app
-```
+## For developers
 
-Copy `Cub.app` to `/Applications` to install it. The app is ad-hoc signed, so on first launch you may need to right-click it and choose Open.
+Building the app is covered in [Install Cub](#install-cub).
 
 ### Tests
 
@@ -700,7 +787,7 @@ GitHub Actions fetches the model and runs the same steps on every push to `main`
 
 `~/Library/Application Support/app.local.cub/` holds `cub.db` (notes and the search indexes), `attachments/` and `backups/`.
 
-## How it is built
+### How it is built
 
 | Layer | Tech |
 | --- | --- |
@@ -725,19 +812,6 @@ docs/           README images and the roadmap
 ```
 
 **Performance.** The note list loads 80 rows at a time. The Info panel, Settings, template picker, crop tool and export renderer load on first use, the TeX engine only when a note needs it, and the part-of-speech tagger only when syntax highlighting is on.
-
-## Limits and good to know
-
-- Cub is for Macs only. There is no iPhone, iPad, Windows or web version, and no shared editing.
-- Only the TeX packages bundled with the app are available. The engine has no non-Latin fonts: accents and common symbols are transliterated, and other scripts will not typeset correctly in figures.
-- Text recognition depends on Apple Vision working on your Mac.
-- Search by meaning finds the right note more reliably than the right passage in a very long document, and sometimes lists a loosely related note. While loaded, its model takes the app from about 60 MB of memory to 240 MB.
-- Some PDFs give up their text with words run together, and word search can then miss those words.
-- Password-protected PDFs are not supported.
-- While the cursor is inside a math or calc block, a click further down can land a line off; clicking again corrects it.
-- The floating PDF layouts rely on an internal part of CodeMirror; after upgrading it, check that scrolling past a floating page does not jump.
-- Quit with ⌘Q so pending edits are saved.
-- Automatic daily backups do not include pictures or PDFs. Use the manual backup, or back up the data folder.
 
 ### Licences of bundled parts
 
