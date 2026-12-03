@@ -197,7 +197,7 @@ x: -10 .. 10
 | `A = slider(min, max, start, step)` | A slider; start (default the middle) and step may be left out |
 | `y = …` | A curve. Anything that depends on the horizontal variable is drawn, as is any name `y`, `y2`, `y_a`. Up to six |
 | `x: -10 .. 10` | The horizontal variable and its range. Any name works: `t: 0 s .. 4` |
-| `y: -5 .. 5` | Fixes the vertical range; otherwise it fits the curves and widens as sliders push them |
+| `y: -5 .. 5` | Fixes the vertical range; otherwise it fits the curves and widens as sliders push them. A unit written here, as in `y: -0.2 m .. 0.2 m`, is the unit the axis is shown in |
 | `xlabel: …`, `ylabel: …` | Axis titles |
 | `# …` | Comment |
 

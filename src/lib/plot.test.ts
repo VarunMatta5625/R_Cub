@@ -40,6 +40,25 @@ describe("plot blocks", () => {
     for (const bad of ['y = import("x")', "y = x.sin(1)", "y = [1, 2]", "sin = x", "y = evaluate(2)", ""])
       expect(buildPlot(bad).errors, bad).not.toHaveLength(0);
   });
+  it("keeps a y range with units in the same unit as its curves", () => {
+    const src = "A = slider(0.02 m, 0.2 m, 0.12 m)\ny = A*cos(t * 1 Hz)\nt: 0 s .. 6 s\n";
+    const p = buildPlot(src + "y: -0.2 m .. 0.2 m");
+    expect(p.errors).toEqual([]);
+    expect(p.yUnit).toBe("m");
+    expect(p.yRange).toEqual([-0.2, 0.2]);
+    expect(p.sample({}, 0, 1, 2)[0][0]).toBeCloseTo(0.12);
+    const mm = buildPlot(src + "y: -200 mm .. 0.2 m");
+    expect(mm.yUnit).toBe("mm");
+    expect(mm.yRange).toEqual([-200, 200]);
+    expect(mm.sample({}, 0, 1, 2)[0][0]).toBeCloseTo(120);
+    // Bare numbers are read in the unit the curve is shown in.
+    expect(buildPlot(src + "y: -200 .. 200").yRange).toEqual([-200, 200]);
+    for (const bad of [src + "y: 0 s .. 1 s", "y = x\ny: 0 m .. 1 m"]) {
+      const q = buildPlot(bad);
+      expect(q.errors.join(), bad).toContain("y range");
+      expect(q.yRange, bad).toBeNull();
+    }
+  });
   it("uses calculator names, which its own definitions replace", () => {
     const [{ vars }] = calculate(["m = 2 kg\nk = 8"], { digits: 4, scientific: false });
     const p = buildPlot("y = k*x", vars);
