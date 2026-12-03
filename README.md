@@ -15,7 +15,7 @@
 
 Cub is a personal, desktop-only (macOS 12+) app. Notes are plain markdown stored in one local SQLite file. No account, no server, no telemetry, and LaTeX renders offline. Built with Tauri 2, React, CodeMirror 6 and SQLite (FTS5), it ships as a `.app` of about 107 MB, most of it the language model that powers [search by meaning](#search-by-meaning).
 
-> **About the screenshots.** They are the real Cub interface rendered in a browser with sample notes, so the native macOS title bar, sidebar vibrancy and right-click menus that the packaged app has are not shown.
+> **About the screenshots.** They are the real Cub interface rendered in a browser, with a stand-in for the Rust back end, sample notes and a sample PDF made for the purpose. The native macOS title bar, sidebar vibrancy and right-click menus that the packaged app has are not shown.
 
 ## Contents
 
@@ -88,6 +88,10 @@ Cub hides markdown syntax and shows the result as you type. The marks reappear o
 - **Spell check** and autocorrect, switchable in Settings.
 - **Blank notes tidy themselves up**: an empty note is discarded when you leave it.
 - **Undo and redo**, Tab to indent.
+
+<p align="center">
+  <img src="docs/screenshots/writing.png" alt="A lecture note with a footnote preview, a definition callout, a table grid and an embedded section of another note with a numbered equation">
+</p>
 
 ### Tables
 
@@ -172,6 +176,10 @@ A line ending in `=` shows its working: the formula, then the values put into it
 Settings choose the number of significant figures and whether to always use powers of ten. Cub does arithmetic with units; it does not solve equations for an unknown or do algebra. Units that do not match show an error under the block.
 
 ### Plots with sliders
+
+<p align="center">
+  <img src="docs/screenshots/calc-plot.png" alt="Calculator working for a pendulum period, with a plot below that uses it and has an amplitude slider">
+</p>
 
 Format → Math and Diagrams → Plot with Sliders, or type a `plot` block:
 
@@ -333,6 +341,10 @@ Text recognition uses Apple's Vision framework in the background, detects the la
 
 Drag or paste a PDF into a note, or use File → **Attach PDF…** (also in the note's ⋯ menu). A new PDF shows its first page.
 
+<p align="center">
+  <img src="docs/screenshots/pdf.png" alt="A PDF page with text wrapped beside it in a note, and the viewer pane with thumbnails, annotation tools and a highlighted sentence">
+</p>
+
 ### Pages inside a note
 
 **Pages…** chooses what to show, for example `2, 5-7` (they need not be consecutive) or `all`. Four buttons on the page switch the layout:
@@ -407,6 +419,10 @@ Newton's second law: <?$F = ma$?>
 
 Space shows the answer, then 1 to 4 grade it: Again, Hard, Good, Easy. Each button shows when the card would return. Scheduling uses [FSRS](https://github.com/open-spaced-repetition/ts-fsrs). Choose all cards, one deck or one note, and **Open note** jumps to the card's line.
 
+<p align="center">
+  <img src="docs/screenshots/flashcards.png" alt="Reviewing a flashcard: the answer shown, with Again, Hard, Good and Easy and when each would return">
+</p>
+
 The sidebar shows how many cards are due. Daily limits (20 new, 200 reviews by default) are in Settings.
 
 Progress is stored in the database, synced and backed up. It survives edits to the answer or the question; changing both makes a new card. Archived notes still count; trashed and locked notes do not.
@@ -431,7 +447,7 @@ Progress is stored in the database, synced and backed up. It survives edits to t
 
 The sidebar has **Notes**, **Todo** (every note with an open task), **Untagged**, **Locked** (when you have any), your tags, **Archive** and **Trash**. Pinned notes stay on top.
 
-Right-click a note, or use the **⋯** button, for: Pin, Open in Split, Focus Mode, Info, Archive, Lock or Remove Lock, Duplicate, Export as Markdown, Export as HTML, Print / Save as PDF, Copy Markdown and Move to Trash.
+Right-click a note, or use the **⋯** button, for: Pin, Open in Split, Focus Mode, Attach PDF, Info, Archive, Lock or Remove Lock, Duplicate, Save as Note Template, Export as Markdown, Export as HTML, Print / Save as PDF, Copy Markdown and Move to Trash.
 
 ### Daily note
 
@@ -477,6 +493,12 @@ A very long note, such as one holding a whole textbook PDF, shows a short excerp
 ### Search by meaning
 
 A moment after you stop typing, a second list, **Related by meaning**, appears under the word results: up to five notes that say what you asked for in other words, each with the passage that matched. So "how plants make food" can find a note about photosynthesis. A small language model inside the app (all-MiniLM-L6-v2) does this on your Mac; nothing is sent anywhere. It reads the same text as word search, including words recognised in pictures and PDFs, never reads locked or trashed notes, and can be turned off in Settings. It works best in English. Searches with quotes, `-exclusions` or `@title` show word results only. `#tag` and `@` filters such as `@todo` narrow both lists. With no word match, Return opens the first related note.
+
+<p align="center">
+  <img src="docs/screenshots/related.png" alt="A search with no word match, listing related notes by meaning with the passage that matched">
+</p>
+
+In the picture, no note contains all the words typed. The first two results are on the subject; the third is a loose one (see [Limits](#limits-and-good-to-know)).
 
 Notes are read in the background after you write them, on two processor cores. A very large document takes a few minutes the first time (a 1278-page textbook: about 1.5 minutes with Cub in front, 4.5 in the background). Only changed passages are read again. The index stays on this Mac and is not synced.
 
@@ -586,8 +608,9 @@ Choose a folder in Settings (iCloud Drive, Dropbox, Syncthing and so on). Cub wr
 | Flashcards | New cards and reviews per day |
 
 <p align="center">
-  <img src="docs/screenshots/settings.png" alt="Settings: appearance, editor and focus mode" width="49%">
-  <img src="docs/screenshots/settings-data.png" alt="Settings: sync, data and shortcuts" width="49%">
+  <img src="docs/screenshots/settings.png" alt="Settings: appearance, editor and focus mode" width="32%">
+  <img src="docs/screenshots/settings-study.png" alt="Settings: calculator, search by meaning and flashcards" width="32%">
+  <img src="docs/screenshots/settings-data.png" alt="Settings: sync, data and shortcuts" width="32%">
 </p>
 
 ## Mac integration
